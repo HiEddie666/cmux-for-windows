@@ -1,57 +1,347 @@
 # Cmux for Windows Design Specification
 
-## 1. Project Overview
-Cmux for Windows is a native desktop application designed to replicate and extend the functionality of the macOS-only `cmux` project. Its primary goal is to provide a highly optimized, context-aware terminal environment for developers utilizing AI coding agents (like Claude Code or Codex), solving the "context loss" problem when running multiple agent sessions simultaneously.
+## 1. Product Definition
+Cmux for Windows is not a pixel-for-pixel clone of the macOS `cmux` app. It is a Windows-native, `cmux`-inspired terminal workspace for AI coding agents. The product goal is to reduce context loss when running multiple agent sessions side by side, then jumping back to whichever one needs human input.
 
-## 2. Technical Stack (The "Rust + Tauri + React" Route)
-- **Frontend Framework:** React with TypeScript, providing a robust ecosystem for complex UI state management and componentization.
-- **Styling:** Tailwind CSS for rapid, utility-first styling, enabling the creation of precise visual cues (like glowing borders) without writing custom CSS.
-- **Application Shell:** Tauri v2. This choice is critical as it utilizes the native Windows Edge WebView2 engine instead of bundling Chromium (like Electron). This results in a significantly smaller application footprint and lower memory usage, aligning with the original `cmux` philosophy of being a lightweight, native-feeling tool.
-- **Backend Core:** Rust. Rust provides memory safety and high performance for critical system-level tasks, such as managing pseudo-terminals (PTYs), monitoring file system changes (for Git status), and running local API servers.
-- **Terminal Emulator:** `xterm.js` integrated within the React frontend, utilizing the WebGL addon for hardware-accelerated rendering capable of handling high-throughput terminal output smoothly.
-- **Embedded Browser:** Tauri's WebView2 implementation, allowing for a side-by-side scriptable browser pane that AI agents can interact with.
+The first release should optimize for real Windows usability, not broad feature parity. That means a tight scope, predictable shell lifecycle, clear visual attention signals, and fast keyboard-first navigation.
 
-## 3. Core Architecture & Data Flow
-1. **Frontend (React):** Renders the UI grid (sidebar, split panes). Manages visual state (e.g., pane active/inactive, glowing notifications) via Zustand.
-2. **Backend (Rust):**
-    - **PTY Management:** Uses `portable-pty` to spawn and interact with shell processes (PowerShell, CMD, WSL) on Windows.
-    - **System Observation:** Monitors the current working directory for Git repository status (branch, dirty/clean) and tracks active network ports.
-    - **Inter-Process Communication (IPC):** Tauri's IPC mechanism bridges the React frontend and Rust backend. Keystrokes flow from React -> Tauri IPC -> Rust -> PTY. Terminal output flows from PTY -> Rust -> Tauri IPC -> React (`xterm.js`).
-3. **The Control API:** A local HTTP/WebSocket server running in Rust provides an interface for external scripts or AI agents to control the UI (e.g., triggering notifications, navigating the embedded browser).
+## 2. Target Users and Core Job
+Primary users are developers running CLI-based coding agents on Windows, especially:
+- Claude Code
+- Codex
+- Gemini CLI
 
-## 4. UI Layout & Pane Management
-Instead of relying on heavy third-party docking libraries, the UI will utilize a custom, lightweight "Recursive Split Grid" system.
-- **Pane Abstraction:** The layout is a tree structure managed in Zustand (e.g., `SplitHorizontal(TerminalPane, BrowserPane)`).
-- **Flexibility:** Users can arbitrarily split the window horizontally or vertically using keyboard shortcuts (e.g., `Ctrl+Shift+D` / `Ctrl+Shift+R`), maintaining a clean, keyboard-centric workflow.
-- **Visual Cues:** Each pane component (whether a terminal or browser) is wrapped in a container that listens to its state. When an AI agent signals it needs input, this container applies a glowing border effect (e.g., `ring-blue-500 ring-4 animate-pulse` via Tailwind).
+Core job to solve:
+`Run several agent sessions in parallel, keep them organized by workspace, and immediately see which session now needs attention.`
 
-## 5. AI State Detection (The "Notification Ring")
-This is a core feature for managing multiple AI agents. The system will support a dual-trigger approach to detect when an agent is waiting for user input:
+## 3. Goals and Non-Goals
+### Goals
+- Native-feeling Windows desktop app built with `Tauri + Rust + React`
+- Support multiple terminal panes per workspace
+- Support multiple workspaces/tabs in one window
+- Highlight panes and workspaces when an agent needs input
+- Show workspace-level context: root path, git status, ports, session summary
+- Persist workspace structure across app restarts
 
-1. **Method 1: Terminal Output Filtering (The Native Way):**
-   - The Rust backend will intercept the stdout stream from the PTY before sending it to the frontend.
-   - It will scan for specific, pre-defined ANSI escape sequences or magic strings (e.g., standard OSC notification sequences or custom markers like `[AI_NEEDS_INPUT]`).
-   - Upon detection, Rust sends an IPC event to React to activate the glowing border for that specific pane.
-   - *Advantage:* Works transparently with tools that output these sequences natively.
+### Non-Goals for MVP
+- No embedded browser pane
+- No remote API for split/create/close pane
+- No one-click agent launcher
+- No named/saved workspaces beyond default numbering
+- No full shell process restoration after restart
+- No attempt to reproduce every macOS `cmux` interaction detail
 
-2. **Method 2: Local API (The Modern Way):**
-   - The Rust backend exposes a lightweight local HTTP server (e.g., listening on `localhost:PORT`).
-   - AI agents or wrapper scripts can send a simple `POST` request (e.g., `POST /api/pane/{id}/status { "state": "needs_input" }`).
-   - *Advantage:* Highly flexible; allows any external script, regardless of whether it prints to stdout, to reliably control the UI state.
+## 4. MVP Scope
+The MVP includes:
+- Windows desktop app only
+- Shell support for `PowerShell` and `CMD`
+- Terminal-only panes
+- Recursive pane splitting
+- Draggable resize handles
+- Keyboard-first pane and workspace control
+- Multiple workspace tabs in one window
+- One root folder per workspace, chosen manually when creating it
+- Local control API for pane/workspace attention and focus
+- Restore all open workspaces on restart
 
-## 6. Embedded Scriptable Browser
-- A dedicated pane type that renders a web view (using Tauri's WebView2 integration).
-- Crucially, this browser will be controllable via the Local API (defined in Section 5). AI agents can instruct the browser to navigate to specific URLs (e.g., a local development server) or extract DOM information, bridging the gap between terminal commands and web verification.
+Each workspace owns:
+- `rootPath`
+- pane layout tree
+- pane metadata
+- active pane
+- sidebar snapshot
 
-## 7. Global Sidebar
-- A collapsible sidebar providing critical context at a glance.
-- Displays information gathered by the Rust backend:
-    - Current Git branch and working directory status (dirty/clean).
-    - Active network ports (useful for seeing what development servers the AI has started).
-    - An overview of active AI agent sessions and their status across all panes.
+Each workspace is independent. Switching tabs must not overwrite another workspace's layout or sidebar context.
 
-## 8. Development Roadmap
-- **Phase 1 (MVP):** Rust PTY integration + React frontend with `xterm.js` + Basic Recursive Split Grid layout.
-- **Phase 2:** Implement the Local API and Terminal Output Filtering for AI State Detection (Glowing Borders).
-- **Phase 3:** Integrate the Embedded Browser pane via Tauri WebView2 and expose navigation controls to the API.
-- **Phase 4:** Build the Global Sidebar with Git and Port monitoring logic in Rust.
+## 5. Interaction Model
+The main user flow is:
+1. Open app
+2. Create workspace and select root folder
+3. Start with one terminal pane using `PowerShell`
+4. Split panes and run agent CLIs manually
+5. Agent or wrapper script calls local API to mark a pane as `needs_input`
+6. User sees attention state in pane frame, workspace tab, and sidebar
+7. User switches to that pane, handles the task, then clears or replaces the state
+8. App restart restores workspaces, tabs, layout, ratios, and active pane selection
+
+Interaction principles:
+- Keyboard-first for split, focus, close, and workspace switching
+- Mouse only for pane activation, workspace tab selection, and divider drag resize
+- No complex right-click or docking system in MVP
+
+Visual priority order:
+1. `needs_input`
+2. `active`
+3. `running`
+4. `idle`
+
+`needs_input` must remain visible at two levels:
+- pane level
+- workspace tab level
+
+This is required so users do not lose track of waiting agents after switching workspaces.
+
+## 6. Architecture Overview
+The system should be divided into five core modules.
+
+### 6.1 Workspace Manager
+Owns top-level application state:
+- list of workspaces
+- active workspace id
+- workspace creation/close/switch
+- default workspace naming (`Workspace 1`, `Workspace 2`, ...)
+- restore of all persisted workspaces on startup
+
+### 6.2 Layout Engine
+Owns recursive split structure and resize ratios only. It must not know how shells work.
+
+Recommended node model:
+- `SplitNode { id, direction, ratio, first, second }`
+- `PaneNode { paneId }`
+
+Use a binary split tree, not arbitrary child arrays. Binary nodes make resize math, persistence, focus traversal, and layout updates much simpler.
+
+### 6.3 Terminal Session Manager
+Rust-owned service responsible for:
+- spawning shell processes
+- PTY/session lifecycle
+- mapping `paneId -> sessionId`
+- passing input/output between frontend and shell
+- reporting shell exit or spawn failure
+
+Each pane has one shell session. In MVP:
+- pane created -> shell spawned
+- pane closed -> shell terminated
+- workspace switched -> shell keeps running
+- app restarted -> old shell not resumed; a new empty session is created for restored pane UI
+
+### 6.4 Workspace Observers
+Rust-owned service that observes each workspace root folder and computes sidebar data:
+- root path
+- git branch
+- git dirty/clean state
+- active ports
+- session summaries
+
+Observation target is the workspace root, not whichever pane happens to be active. This keeps sidebar context stable.
+
+### 6.5 Control API
+Local HTTP API for external scripts or agents. The API is intentionally narrow in MVP.
+
+Allowed operations:
+- set pane status
+- focus pane
+- switch workspace
+
+Disallowed in MVP:
+- split pane
+- create pane
+- close pane
+- execute arbitrary shell commands
+
+## 7. Frontend Structure
+Frontend should be split into four layers.
+
+### 7.1 App Shell
+Contains:
+- workspace tabs
+- global sidebar
+- central layout canvas
+- global keyboard shortcut bindings
+
+### 7.2 Workspace View
+Receives one workspace state and composes:
+- layout tree
+- pane metadata
+- sidebar snapshot
+- active pane state
+
+### 7.3 Layout Components
+Focused components such as:
+- `SplitView`
+- `ResizeHandle`
+- `PaneFrame`
+
+These components should manage layout, focus, and visual state only.
+
+### 7.4 Terminal View
+Each terminal pane hosts `xterm.js` and is responsible for:
+- output rendering
+- input forwarding
+- focus behavior
+- resize fit handling
+- shell exit presentation
+
+## 8. Sidebar Design
+The MVP sidebar should include four fixed groups:
+
+### Workspace
+- workspace name
+- root path
+- active pane id
+
+### Git
+- branch
+- dirty/clean state
+
+### Ports
+- active local ports
+
+### Sessions
+One line per pane:
+- shell type
+- pane status
+- short reason text if present
+
+The sidebar is a summary surface, not a primary interaction surface.
+
+## 9. Pane Status Model
+Pane status should remain simple:
+- `idle`
+- `running`
+- `needs_input`
+
+`needs_input` may include `reason` text. This is better than introducing many specialized status types in MVP because it preserves UI simplicity while still carrying useful context from the agent.
+
+Examples:
+- `needs_input` + `"approve git commit"`
+- `needs_input` + `"tests failed"`
+- `needs_input` + `"choose one option"`
+
+## 10. Data Model and Persistence
+Persist a single `AppState` containing:
+- `workspaces[]`
+- `activeWorkspaceId`
+- `nextWorkspaceNumber`
+
+Each `WorkspaceState` contains:
+- `id`
+- `name`
+- `rootPath`
+- `layoutTree`
+- `panes`
+- `activePaneId`
+- `sidebarSnapshot`
+- `createdAt`
+- `updatedAt`
+
+Each pane metadata record contains:
+- `id`
+- `workspaceId`
+- `shellType`
+- `title`
+- `status`
+- `statusReason?`
+- `sessionId?`
+- `cwd?`
+- `createdAt`
+
+Persist only structure and metadata:
+- workspace tabs
+- names
+- layout tree
+- split ratios
+- pane metadata
+- active workspace/pane
+- sidebar snapshot
+
+Do not persist:
+- live PTY process handles
+- full terminal scrollback history
+- command execution continuity
+
+Storage should start as a single JSON document in the Tauri app data directory. This keeps MVP simple and debuggable. Move to SQLite only if later requirements justify it.
+
+## 11. Local API Design
+Use `localhost` HTTP, bound only to `127.0.0.1`.
+
+MVP endpoints:
+- `POST /api/panes/:paneId/status`
+  - body: `{ "status": "idle" | "running" | "needs_input", "reason"?: string }`
+- `POST /api/panes/:paneId/focus`
+- `POST /api/workspaces/:workspaceId/focus`
+
+Optional but recommended read-only endpoint:
+- `GET /api/state/summary`
+
+That summary endpoint is useful for wrappers that need to discover current pane/workspace state before sending updates.
+
+Security rules:
+- local-only bind
+- strict payload validation
+- no remote network exposure
+- no arbitrary command execution
+
+## 12. Error Handling
+Failure should degrade locally, not crash the app.
+
+Examples:
+- shell spawn failure -> pane shows error state and retry path
+- pane not found in API -> `404`
+- invalid status payload -> `400`
+- observer failure -> sidebar field shows degraded state, app keeps running
+- persistence load failure -> boot with clean default workspace rather than blocking startup
+
+## 13. Testing Strategy
+MVP testing should focus on risk, not raw coverage percentage.
+
+### Frontend tests
+- layout tree transforms
+- resize ratio updates
+- workspace switching
+- pane status aggregation into workspace tab indicators
+
+### Rust tests
+- persistence read/write
+- API payload validation
+- session manager state transitions
+- observer snapshot generation
+
+### Integration smoke tests
+- create workspace
+- split pane
+- resize pane
+- mark pane `needs_input` through API
+- confirm tab-level attention indicator updates
+- restart app and confirm workspace/layout restoration
+
+Critical behaviors that must be verified before calling MVP stable:
+- split/resize never corrupt layout tree
+- API updates correct pane/workspace state
+- restart restoration works
+- waiting agent state remains visible across workspace switches
+
+## 14. Delivery Phases
+### MVP
+- multi-workspace terminal app
+- recursive split + resize
+- `PowerShell` and `CMD`
+- sidebar observers
+- local attention/focus API
+- persistence of workspace structure
+
+### V2
+- named saved workspaces
+- richer keyboard navigation
+- more observer detail
+- improved wrapper tooling for agent CLIs
+
+### Later
+- embedded browser pane
+- broader agent automation
+- deeper process/session recovery
+
+## 15. Design Decision Summary
+This design chooses `Windows AI workflow first` over strict `cmux` cloning.
+
+That means:
+- keep original spirit
+- cut features that widen risk too early
+- make workspaces first-class
+- treat pane attention as core product value
+- separate layout, sessions, observers, and control API into clean boundaries
+
+Success for MVP is not "looks like mac cmux".
+
+Success for MVP is:
+`On Windows, running several Claude Code, Codex, and Gemini CLI sessions in one app is clearer and faster than juggling separate terminal windows.`
