@@ -73,7 +73,7 @@ export const usePaneStore = create<PaneState>((set) => ({
     set((state) => ({
       layout: splitNode(state.layout, id, direction, newPaneType),
     })),
-  closePane: (id) =>
+  closePane: (_id) =>
     set((state) => {
       // Very simple close logic for MVP: just don't let root be closed alone if it's the last one
       // In a real app, this would prune the tree properly

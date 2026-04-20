@@ -1,50 +1,52 @@
-import { useState } from "react";
-import reactLogo from "./assets/react.svg";
-import { invoke } from "@tauri-apps/api/core";
-import "./App.css";
+import { usePaneStore } from './store/paneStore';
+import { LayoutRenderer } from './components/LayoutRenderer';
+import { LayoutGrid, Terminal, Globe, Settings, ChevronLeft, ChevronRight } from 'lucide-react';
 
 function App() {
-  const [greetMsg, setGreetMsg] = useState("");
-  const [name, setName] = useState("");
-
-  async function greet() {
-    // Learn more about Tauri commands at https://tauri.app/develop/calling-rust/
-    setGreetMsg(await invoke("greet", { name }));
-  }
+  const layout = usePaneStore((state) => state.layout);
 
   return (
-    <main className="container">
-      <h1>Welcome to Tauri + React</h1>
-
-      <div className="row">
-        <a href="https://vite.dev" target="_blank">
-          <img src="/vite.svg" className="logo vite" alt="Vite logo" />
-        </a>
-        <a href="https://tauri.app" target="_blank">
-          <img src="/tauri.svg" className="logo tauri" alt="Tauri logo" />
-        </a>
-        <a href="https://react.dev" target="_blank">
-          <img src={reactLogo} className="logo react" alt="React logo" />
-        </a>
+    <div className="w-screen h-screen flex flex-row bg-black text-zinc-400 font-sans selection:bg-blue-500/30">
+      {/* Mini Sidebar */}
+      <div className="w-12 border-r border-zinc-900 flex flex-col items-center py-4 gap-6 bg-zinc-950/50 flex-shrink-0">
+        <div className="p-2 bg-blue-600/10 rounded-lg text-blue-500">
+          <Terminal size={20} />
+        </div>
+        <div className="p-2 hover:bg-zinc-900 rounded-lg transition-colors cursor-pointer">
+          <LayoutGrid size={20} />
+        </div>
+        <div className="p-2 hover:bg-zinc-900 rounded-lg transition-colors cursor-pointer">
+          <Globe size={20} />
+        </div>
+        <div className="mt-auto p-2 hover:bg-zinc-900 rounded-lg transition-colors cursor-pointer">
+          <Settings size={20} />
+        </div>
       </div>
-      <p>Click on the Tauri, Vite, and React logos to learn more.</p>
 
-      <form
-        className="row"
-        onSubmit={(e) => {
-          e.preventDefault();
-          greet();
-        }}
-      >
-        <input
-          id="greet-input"
-          onChange={(e) => setName(e.currentTarget.value)}
-          placeholder="Enter a name..."
-        />
-        <button type="submit">Greet</button>
-      </form>
-      <p>{greetMsg}</p>
-    </main>
+      {/* Main Content Area */}
+      <div className="flex-1 flex flex-col min-w-0 h-full overflow-hidden">
+        {/* Breadcrumb / Top Bar */}
+        <div className="h-9 border-b border-zinc-900 flex items-center px-4 bg-zinc-950/30 gap-2 text-[11px] flex-shrink-0">
+          <ChevronLeft size={14} className="text-zinc-600" />
+          <ChevronRight size={14} className="text-zinc-600" />
+          <div className="h-4 w-[1px] bg-zinc-800 mx-1" />
+          <span className="opacity-60">cmux-windows</span>
+          <span className="text-zinc-600">/</span>
+          <span className="font-medium text-zinc-300">workspace</span>
+          <div className="ml-auto flex items-center gap-4">
+             <div className="flex items-center gap-1.5">
+               <div className="w-1.5 h-1.5 rounded-full bg-green-500" />
+               <span className="text-[10px] uppercase font-bold tracking-tighter">online</span>
+             </div>
+          </div>
+        </div>
+
+        {/* Layout Engine */}
+        <div className="flex-1 p-1 bg-zinc-950 relative overflow-hidden">
+          <LayoutRenderer node={layout} />
+        </div>
+      </div>
+    </div>
   );
 }
 
