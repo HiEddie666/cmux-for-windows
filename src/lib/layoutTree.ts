@@ -31,10 +31,15 @@ export const splitPaneNode = (
     };
   }
 
+  const first = splitPaneNode(node.first, targetPaneId, direction, newPaneId);
+  const second = splitPaneNode(node.second, targetPaneId, direction, newPaneId);
+
+  if (first === node.first && second === node.second) return node;
+
   return {
     ...node,
-    first: splitPaneNode(node.first, targetPaneId, direction, newPaneId),
-    second: splitPaneNode(node.second, targetPaneId, direction, newPaneId),
+    first,
+    second,
   } satisfies BinarySplitNode;
 };
 
@@ -44,10 +49,15 @@ export const closePaneNode = (node: BinaryLayoutNode, targetPaneId: string): Bin
   if (node.first.kind === 'pane' && node.first.paneId === targetPaneId) return node.second;
   if (node.second.kind === 'pane' && node.second.paneId === targetPaneId) return node.first;
 
+  const first = closePaneNode(node.first, targetPaneId);
+  const second = closePaneNode(node.second, targetPaneId);
+
+  if (first === node.first && second === node.second) return node;
+
   return {
     ...node,
-    first: closePaneNode(node.first, targetPaneId),
-    second: closePaneNode(node.second, targetPaneId),
+    first,
+    second,
   } satisfies BinarySplitNode;
 };
 
@@ -59,9 +69,14 @@ export const updateSplitRatio = (
   if (node.kind === 'pane') return node;
   if (node.id === splitId) return { ...node, ratio: clampRatio(ratio) };
 
+  const first = updateSplitRatio(node.first, splitId, ratio);
+  const second = updateSplitRatio(node.second, splitId, ratio);
+
+  if (first === node.first && second === node.second) return node;
+
   return {
     ...node,
-    first: updateSplitRatio(node.first, splitId, ratio),
-    second: updateSplitRatio(node.second, splitId, ratio),
+    first,
+    second,
   } satisfies BinarySplitNode;
 };
