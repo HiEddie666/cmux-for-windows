@@ -1,5 +1,6 @@
 export type PaneType = 'terminal' | 'browser';
 export type PaneStatus = 'idle' | 'running' | 'needs_input';
+export type ShellType = 'powershell' | 'cmd';
 
 export type BinarySplitDirection = 'horizontal' | 'vertical';
 
@@ -18,6 +19,7 @@ export interface BinarySplitNode {
 }
 
 export type BinaryLayoutNode = BinaryPaneNode | BinarySplitNode;
+export type LayoutNode = BinaryLayoutNode;
 
 export interface Pane {
   id: string;
@@ -33,3 +35,41 @@ export interface SplitNode {
 }
 
 export type LayoutTree = Pane | SplitNode;
+
+export interface PaneRecord {
+  id: string;
+  workspaceId: string;
+  shellType: ShellType;
+  title: string;
+  status: PaneStatus;
+  statusReason?: string;
+  sessionId?: string;
+  cwd?: string;
+  createdAt: string;
+}
+
+export interface SidebarSnapshot {
+  rootPath: string;
+  gitBranch?: string;
+  gitDirty: boolean;
+  activePorts: number[];
+  sessionSummaries: Array<{
+    paneId: string;
+    shellType: ShellType;
+    status: PaneStatus;
+    reason?: string;
+  }>;
+  lastObservedAt?: string;
+}
+
+export interface WorkspaceState {
+  id: string;
+  name: string;
+  rootPath: string;
+  layoutTree: LayoutNode;
+  panes: Record<string, PaneRecord>;
+  activePaneId: string;
+  sidebarSnapshot: SidebarSnapshot;
+  createdAt: string;
+  updatedAt: string;
+}
