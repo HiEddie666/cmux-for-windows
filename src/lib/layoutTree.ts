@@ -67,7 +67,12 @@ export const updateSplitRatio = (
   ratio: number,
 ): BinaryLayoutNode => {
   if (node.kind === 'pane') return node;
-  if (node.id === splitId) return { ...node, ratio: clampRatio(ratio) };
+  if (node.id === splitId) {
+    const nextRatio = clampRatio(ratio);
+    if (nextRatio === node.ratio) return node;
+
+    return { ...node, ratio: nextRatio };
+  }
 
   const first = updateSplitRatio(node.first, splitId, ratio);
   const second = updateSplitRatio(node.second, splitId, ratio);

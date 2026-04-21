@@ -80,6 +80,20 @@ describe('layoutTree', () => {
     expect(next).toBe(layout);
   });
 
+  it('preserves identity when updating a target split to its existing effective ratio', () => {
+    const layout = splitPaneNode(
+      createInitialWorkspaceLayout('pane-1'),
+      'pane-1',
+      'horizontal',
+      'pane-2',
+    );
+
+    const splitId = (layout as Extract<typeof layout, { kind: 'split' }>).id;
+    const next = updateSplitRatio(layout, splitId, 0.5);
+
+    expect(next).toBe(layout);
+  });
+
   it('clamps split ratios to the lower bound', () => {
     const layout = splitPaneNode(
       splitPaneNode(createInitialWorkspaceLayout('pane-1'), 'pane-1', 'horizontal', 'pane-2'),
