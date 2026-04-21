@@ -1,6 +1,6 @@
 import React from 'react';
 import { Pane } from '../types';
-import { usePaneStore } from '../store/paneStore';
+import { useAppStore } from '../store/appStore';
 
 interface Props {
   pane: Pane;
@@ -8,8 +8,12 @@ interface Props {
 }
 
 export const PaneContainer: React.FC<Props> = ({ pane, children }) => {
-  const activePaneId = usePaneStore((state) => state.activePaneId);
-  const setActivePaneId = usePaneStore((state) => state.setActivePaneId);
+  const activeWorkspaceId = useAppStore((state) => state.activeWorkspaceId);
+  const activePaneId = useAppStore((state) => {
+    const workspace = state.workspaces.find((item) => item.id === state.activeWorkspaceId);
+    return workspace?.activePaneId ?? null;
+  });
+  const setActivePane = useAppStore((state) => state.setActivePane);
   
   const isActive = activePaneId === pane.id;
   const isNeedsInput = pane.status === 'needs_input';
@@ -23,7 +27,11 @@ export const PaneContainer: React.FC<Props> = ({ pane, children }) => {
   return (
     <div 
       className={`w-full h-full flex flex-col border transition-all duration-300 relative ${borderClass}`}
-      onClick={() => setActivePaneId(pane.id)}
+      onClick={() => {
+        if (activeWorkspaceId) {
+          setActivePane(activeWorkspaceId, pane.id);
+        }
+      }}
     >
       {/* Title bar */}
       <div className={`h-6 flex items-center px-2 text-[10px] font-medium uppercase tracking-wider select-none

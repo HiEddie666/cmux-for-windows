@@ -1,4 +1,4 @@
-import { create } from 'zustand';
+import { create, StateCreator } from 'zustand';
 import { createStore } from 'zustand/vanilla';
 import {
   closePaneNode,
@@ -32,195 +32,195 @@ const now = () => new Date().toISOString();
 
 const createId = (prefix: string) => `${prefix}-${crypto.randomUUID()}`;
 
-const createAppStoreState: Parameters<typeof createStore<AppStoreState>>[0] = (set, get) => ({
-    workspaces: [],
-    activeWorkspaceId: null,
-    nextWorkspaceNumber: 1,
-    createWorkspace: (rootPath) => {
-      const createdAt = now();
-      const paneId = createId('pane');
-      const workspaceId = createId('workspace');
-      const workspace: WorkspaceState = {
-        id: workspaceId,
-        name: `Workspace ${get().nextWorkspaceNumber}`,
+const createAppStoreState: StateCreator<AppStoreState> = (set, get) => ({
+  workspaces: [],
+  activeWorkspaceId: null,
+  nextWorkspaceNumber: 1,
+  createWorkspace: (rootPath) => {
+    const createdAt = now();
+    const paneId = createId('pane');
+    const workspaceId = createId('workspace');
+    const workspace: WorkspaceState = {
+      id: workspaceId,
+      name: `Workspace ${get().nextWorkspaceNumber}`,
+      rootPath,
+      layoutTree: createInitialWorkspaceLayout(paneId),
+      panes: {
+        [paneId]: {
+          id: paneId,
+          workspaceId,
+          shellType: 'powershell',
+          title: 'PowerShell',
+          status: 'idle',
+          createdAt,
+        },
+      },
+      activePaneId: paneId,
+      sidebarSnapshot: {
         rootPath,
-        layoutTree: createInitialWorkspaceLayout(paneId),
-        panes: {
-          [paneId]: {
-            id: paneId,
-            workspaceId,
-            shellType: 'powershell',
-            title: 'PowerShell',
-            status: 'idle',
-            createdAt,
-          },
-        },
-        activePaneId: paneId,
-        sidebarSnapshot: {
-          rootPath,
-          gitDirty: false,
-          activePorts: [],
-          sessionSummaries: [],
-        },
-        createdAt,
-        updatedAt: createdAt,
-      };
+        gitDirty: false,
+        activePorts: [],
+        sessionSummaries: [],
+      },
+      createdAt,
+      updatedAt: createdAt,
+    };
 
-      set((state) => ({
-        workspaces: [...state.workspaces, workspace],
-        activeWorkspaceId: workspace.id,
-        nextWorkspaceNumber: state.nextWorkspaceNumber + 1,
-      }));
+    set((state) => ({
+      workspaces: [...state.workspaces, workspace],
+      activeWorkspaceId: workspace.id,
+      nextWorkspaceNumber: state.nextWorkspaceNumber + 1,
+    }));
 
-      return workspace;
-    },
-    setActiveWorkspace: (workspaceId) => set({ activeWorkspaceId: workspaceId }),
-    setActivePane: (workspaceId, paneId) =>
-      set((state) => ({
-        workspaces: state.workspaces.map((workspace) =>
-          workspace.id === workspaceId ? { ...workspace, activePaneId: paneId, updatedAt: now() } : workspace,
-        ),
-      })),
-    setPaneShellType: (workspaceId, paneId, shellType) =>
-      set((state) => ({
-        workspaces: state.workspaces.map((workspace) =>
-          workspace.id !== workspaceId || !workspace.panes[paneId]
-            ? workspace
-            : {
-                ...workspace,
-                panes: {
-                  ...workspace.panes,
-                  [paneId]: {
-                    ...workspace.panes[paneId],
-                    shellType,
-                    title: shellType === 'cmd' ? 'CMD' : 'PowerShell',
-                  },
+    return workspace;
+  },
+  setActiveWorkspace: (workspaceId) => set({ activeWorkspaceId: workspaceId }),
+  setActivePane: (workspaceId, paneId) =>
+    set((state) => ({
+      workspaces: state.workspaces.map((workspace) =>
+        workspace.id === workspaceId ? { ...workspace, activePaneId: paneId, updatedAt: now() } : workspace,
+      ),
+    })),
+  setPaneShellType: (workspaceId, paneId, shellType) =>
+    set((state) => ({
+      workspaces: state.workspaces.map((workspace) =>
+        workspace.id !== workspaceId || !workspace.panes[paneId]
+          ? workspace
+          : {
+              ...workspace,
+              panes: {
+                ...workspace.panes,
+                [paneId]: {
+                  ...workspace.panes[paneId],
+                  shellType,
+                  title: shellType === 'cmd' ? 'CMD' : 'PowerShell',
                 },
-                updatedAt: now(),
               },
-        ),
-      })),
-    setPaneStatus: (workspaceId, paneId, status, reason) =>
-      set((state) => ({
-        workspaces: state.workspaces.map((workspace) =>
-          workspace.id !== workspaceId || !workspace.panes[paneId]
-            ? workspace
-            : {
-                ...workspace,
-                panes: {
-                  ...workspace.panes,
-                  [paneId]: {
-                    ...workspace.panes[paneId],
-                    status,
-                    statusReason: reason,
-                  },
-                },
-                updatedAt: now(),
-              },
-        ),
-      })),
-    splitPane: (workspaceId, paneId, direction) =>
-      set((state) => ({
-        workspaces: state.workspaces.map((workspace) => {
-          if (workspace.id !== workspaceId || !workspace.panes[paneId]) return workspace;
-
-          const createdAt = now();
-          const newPaneId = createId('pane');
-
-          return {
-            ...workspace,
-            layoutTree: splitPaneNode(workspace.layoutTree, paneId, direction, newPaneId),
-            panes: {
-              ...workspace.panes,
-              [newPaneId]: {
-                id: newPaneId,
-                workspaceId,
-                shellType: 'powershell',
-                title: 'PowerShell',
-                status: 'idle',
-                createdAt,
-              },
+              updatedAt: now(),
             },
-            activePaneId: newPaneId,
-            updatedAt: createdAt,
-          };
-        }),
-      })),
-    closePane: (workspaceId, paneId) =>
-      set((state) => ({
-        workspaces: state.workspaces.map((workspace) => {
-          if (workspace.id !== workspaceId || !workspace.panes[paneId]) return workspace;
-
-          const nextLayout = closePaneNode(workspace.layoutTree, paneId);
-          const remainingPaneIds = collectPaneIds(nextLayout);
-          const nextPanes = Object.fromEntries(
-            Object.entries(workspace.panes).filter(([id]) => remainingPaneIds.includes(id)),
-          );
-
-          return {
-            ...workspace,
-            layoutTree: nextLayout,
-            panes: nextPanes,
-            activePaneId: remainingPaneIds[0],
-            updatedAt: now(),
-          };
-        }),
-      })),
-    updateSplitRatio: (workspaceId, splitId, ratio) =>
-      set((state) => ({
-        workspaces: state.workspaces.map((workspace) =>
-          workspace.id !== workspaceId
-            ? workspace
-            : {
-                ...workspace,
-                layoutTree: updateLayoutSplitRatio(workspace.layoutTree, splitId, ratio),
-                updatedAt: now(),
+      ),
+    })),
+  setPaneStatus: (workspaceId, paneId, status, reason) =>
+    set((state) => ({
+      workspaces: state.workspaces.map((workspace) =>
+        workspace.id !== workspaceId || !workspace.panes[paneId]
+          ? workspace
+          : {
+              ...workspace,
+              panes: {
+                ...workspace.panes,
+                [paneId]: {
+                  ...workspace.panes[paneId],
+                  status,
+                  statusReason: reason,
+                },
               },
-        ),
-      })),
-    updateSidebarSnapshot: (workspaceId, snapshot) =>
-      set((state) => ({
-        workspaces: state.workspaces.map((workspace) =>
-          workspace.id !== workspaceId ? workspace : { ...workspace, sidebarSnapshot: snapshot, updatedAt: now() },
-        ),
-      })),
-    focusNextPane: (workspaceId) =>
-      set((state) => ({
-        workspaces: state.workspaces.map((workspace) => {
-          if (workspace.id !== workspaceId) return workspace;
+              updatedAt: now(),
+            },
+      ),
+    })),
+  splitPane: (workspaceId, paneId, direction) =>
+    set((state) => ({
+      workspaces: state.workspaces.map((workspace) => {
+        if (workspace.id !== workspaceId || !workspace.panes[paneId]) return workspace;
 
-          const paneIds = collectPaneIds(workspace.layoutTree);
-          const currentIndex = paneIds.indexOf(workspace.activePaneId);
-          const nextIndex = currentIndex === -1 ? 0 : (currentIndex + 1) % paneIds.length;
+        const createdAt = now();
+        const newPaneId = createId('pane');
 
-          return { ...workspace, activePaneId: paneIds[nextIndex], updatedAt: now() };
-        }),
-      })),
-    focusNextWorkspace: () =>
-      set((state) => {
-        if (!state.workspaces.length || !state.activeWorkspaceId) return state;
-
-        const currentIndex = state.workspaces.findIndex((workspace) => workspace.id === state.activeWorkspaceId);
-        const nextIndex = (currentIndex + 1) % state.workspaces.length;
-
-        return { activeWorkspaceId: state.workspaces[nextIndex].id };
+        return {
+          ...workspace,
+          layoutTree: splitPaneNode(workspace.layoutTree, paneId, direction, newPaneId),
+          panes: {
+            ...workspace.panes,
+            [newPaneId]: {
+              id: newPaneId,
+              workspaceId,
+              shellType: 'powershell',
+              title: 'PowerShell',
+              status: 'idle',
+              createdAt,
+            },
+          },
+          activePaneId: newPaneId,
+          updatedAt: createdAt,
+        };
       }),
-    focusPreviousWorkspace: () =>
-      set((state) => {
-        if (!state.workspaces.length || !state.activeWorkspaceId) return state;
+    })),
+  closePane: (workspaceId, paneId) =>
+    set((state) => ({
+      workspaces: state.workspaces.map((workspace) => {
+        if (workspace.id !== workspaceId || !workspace.panes[paneId]) return workspace;
 
-        const currentIndex = state.workspaces.findIndex((workspace) => workspace.id === state.activeWorkspaceId);
-        const nextIndex = (currentIndex - 1 + state.workspaces.length) % state.workspaces.length;
+        const nextLayout = closePaneNode(workspace.layoutTree, paneId);
+        const remainingPaneIds = collectPaneIds(nextLayout);
+        const nextPanes = Object.fromEntries(
+          Object.entries(workspace.panes).filter(([id]) => remainingPaneIds.includes(id)),
+        );
 
-        return { activeWorkspaceId: state.workspaces[nextIndex].id };
+        return {
+          ...workspace,
+          layoutTree: nextLayout,
+          panes: nextPanes,
+          activePaneId: remainingPaneIds[0],
+          updatedAt: now(),
+        };
       }),
-    workspaceHasAttention: (workspaceId) => {
-      const workspace = get().workspaces.find((item) => item.id === workspaceId);
-      if (!workspace) return false;
+    })),
+  updateSplitRatio: (workspaceId, splitId, ratio) =>
+    set((state) => ({
+      workspaces: state.workspaces.map((workspace) =>
+        workspace.id !== workspaceId
+          ? workspace
+          : {
+              ...workspace,
+              layoutTree: updateLayoutSplitRatio(workspace.layoutTree, splitId, ratio),
+              updatedAt: now(),
+            },
+      ),
+    })),
+  updateSidebarSnapshot: (workspaceId, snapshot) =>
+    set((state) => ({
+      workspaces: state.workspaces.map((workspace) =>
+        workspace.id !== workspaceId ? workspace : { ...workspace, sidebarSnapshot: snapshot, updatedAt: now() },
+      ),
+    })),
+  focusNextPane: (workspaceId) =>
+    set((state) => ({
+      workspaces: state.workspaces.map((workspace) => {
+        if (workspace.id !== workspaceId) return workspace;
 
-      return Object.values(workspace.panes).some((pane) => pane.status === 'needs_input');
-    },
-  });
+        const paneIds = collectPaneIds(workspace.layoutTree);
+        const currentIndex = paneIds.indexOf(workspace.activePaneId);
+        const nextIndex = currentIndex === -1 ? 0 : (currentIndex + 1) % paneIds.length;
+
+        return { ...workspace, activePaneId: paneIds[nextIndex], updatedAt: now() };
+      }),
+    })),
+  focusNextWorkspace: () =>
+    set((state) => {
+      if (!state.workspaces.length || !state.activeWorkspaceId) return state;
+
+      const currentIndex = state.workspaces.findIndex((workspace) => workspace.id === state.activeWorkspaceId);
+      const nextIndex = (currentIndex + 1) % state.workspaces.length;
+
+      return { activeWorkspaceId: state.workspaces[nextIndex].id };
+    }),
+  focusPreviousWorkspace: () =>
+    set((state) => {
+      if (!state.workspaces.length || !state.activeWorkspaceId) return state;
+
+      const currentIndex = state.workspaces.findIndex((workspace) => workspace.id === state.activeWorkspaceId);
+      const nextIndex = (currentIndex - 1 + state.workspaces.length) % state.workspaces.length;
+
+      return { activeWorkspaceId: state.workspaces[nextIndex].id };
+    }),
+  workspaceHasAttention: (workspaceId) => {
+    const workspace = get().workspaces.find((item) => item.id === workspaceId);
+    if (!workspace) return false;
+
+    return Object.values(workspace.panes).some((pane) => pane.status === 'needs_input');
+  },
+});
 
 export const createAppStore = () => createStore<AppStoreState>(createAppStoreState);
 

@@ -1,9 +1,43 @@
-import { usePaneStore } from './store/paneStore';
+import { useEffect } from 'react';
 import { LayoutRenderer } from './components/LayoutRenderer';
 import { LayoutGrid, Terminal, Globe, Settings, ChevronLeft, ChevronRight } from 'lucide-react';
+import { BinaryLayoutNode, LayoutTree } from './types';
+import { useAppStore } from './store/appStore';
+
+const toLegacyLayoutTree = (node: BinaryLayoutNode): LayoutTree => {
+  if (node.kind === 'pane') {
+    return {
+      id: node.paneId,
+      type: 'terminal',
+      status: 'idle',
+    };
+  }
+
+  return {
+    id: node.id,
+    direction: node.direction,
+    children: [toLegacyLayoutTree(node.first), toLegacyLayoutTree(node.second)],
+  };
+};
 
 function App() {
-  const layout = usePaneStore((state) => state.layout);
+  const workspaces = useAppStore((state) => state.workspaces);
+  const activeWorkspaceId = useAppStore((state) => state.activeWorkspaceId);
+  const createWorkspace = useAppStore((state) => state.createWorkspace);
+  const activeWorkspace =
+    workspaces.find((workspace) => workspace.id === activeWorkspaceId) ?? workspaces[0] ?? null;
+
+  useEffect(() => {
+    if (!workspaces.length) {
+      createWorkspace('C:/workspace');
+    }
+  }, [createWorkspace, workspaces.length]);
+
+  if (!activeWorkspace) {
+    return null;
+  }
+
+  const layout = toLegacyLayoutTree(activeWorkspace.layoutTree);
 
   return (
     <div className="w-screen h-screen flex flex-row bg-black text-zinc-400 font-sans selection:bg-blue-500/30">
@@ -32,7 +66,7 @@ function App() {
           <div className="h-4 w-[1px] bg-zinc-800 mx-1" />
           <span className="opacity-60">cmux-windows</span>
           <span className="text-zinc-600">/</span>
-          <span className="font-medium text-zinc-300">workspace</span>
+          <span className="font-medium text-zinc-300">{activeWorkspace.name}</span>
           <div className="ml-auto flex items-center gap-4">
              <div className="flex items-center gap-1.5">
                <div className="w-1.5 h-1.5 rounded-full bg-green-500" />
