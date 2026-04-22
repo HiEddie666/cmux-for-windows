@@ -15,6 +15,13 @@ export type TerminalBridgeSpawnResult =
   | { kind: 'noop'; reason: string }
   | { kind: 'unavailable'; reason: string };
 
+export interface PaneExitEvent {
+  kind: 'closed' | 'exited' | 'failed' | 'disconnected';
+  sessionId: string;
+  reason?: string;
+  exitCode?: number;
+}
+
 export type TerminalBridgeSubscription =
   | { kind: 'subscribed'; unlisten: UnlistenFn }
   | { kind: 'noop'; reason: string; unlisten: UnlistenFn }
@@ -27,7 +34,12 @@ export interface TerminalBridge {
     shellType: ShellType,
   ) => Promise<TerminalBridgeSpawnResult>;
   writePaneInput: (paneId: string, data: string) => Promise<void>;
+  closePaneSession: (paneId: string) => Promise<void>;
   subscribePaneOutput: (paneId: string, callback: (data: string) => void) => Promise<TerminalBridgeSubscription>;
+  subscribePaneExit: (
+    paneId: string,
+    callback: (event: PaneExitEvent) => void,
+  ) => Promise<TerminalBridgeSubscription>;
 }
 
 const noopUnlisten: UnlistenFn = () => undefined;
@@ -80,6 +92,17 @@ export function createTerminalBridge(
         warnBridgeFailure('writePaneInput', error);
       }
     },
+    async closePaneSession(paneId) {
+      if (shouldUseNoopBridge(invokeImpl, listenImpl)) {
+        return;
+      }
+
+      try {
+        await invokeImpl('close_pane_session', { paneId });
+      } catch (error) {
+        warnBridgeFailure('closePaneSession', error);
+      }
+    },
     async subscribePaneOutput(paneId, callback) {
       if (shouldUseNoopBridge(invokeImpl, listenImpl)) {
         return { kind: 'noop', reason: BRIDGE_NOOP_REASON, unlisten: noopUnlisten };
@@ -92,6 +115,21 @@ export function createTerminalBridge(
         return { kind: 'subscribed', unlisten };
       } catch (error) {
         warnBridgeFailure('subscribePaneOutput', error);
+        return { kind: 'unavailable', reason: BRIDGE_UNAVAILABLE_REASON, unlisten: noopUnlisten };
+      }
+    },
+    async subscribePaneExit(paneId, callback) {
+      if (shouldUseNoopBridge(invokeImpl, listenImpl)) {
+        return { kind: 'noop', reason: BRIDGE_NOOP_REASON, unlisten: noopUnlisten };
+      }
+
+      try {
+        const unlisten = await listenImpl<PaneExitEvent>(`pane-exit:${paneId}`, (event) => {
+          callback(event.payload);
+        });
+        return { kind: 'subscribed', unlisten };
+      } catch (error) {
+        warnBridgeFailure('subscribePaneExit', error);
         return { kind: 'unavailable', reason: BRIDGE_UNAVAILABLE_REASON, unlisten: noopUnlisten };
       }
     },

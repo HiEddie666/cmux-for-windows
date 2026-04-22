@@ -14,12 +14,15 @@ const {
   terminalDataDisposeMock,
   fitMock,
   onDataHandlerRef,
+  paneExitHandlerRef,
 } = vi.hoisted(() => ({
   isTauriMock: vi.fn(),
   terminalBridgeMock: {
     spawnPaneSession: vi.fn(),
     writePaneInput: vi.fn(),
+    closePaneSession: vi.fn(),
     subscribePaneOutput: vi.fn(),
+    subscribePaneExit: vi.fn(),
   },
   terminalLoadAddonMock: vi.fn(),
   terminalOpenMock: vi.fn(),
@@ -30,6 +33,9 @@ const {
   fitMock: vi.fn(),
   onDataHandlerRef: {
     current: null as null | ((data: string) => void),
+  },
+  paneExitHandlerRef: {
+    current: null as null | ((event: { kind: string; reason?: string }) => void),
   },
 }));
 
@@ -81,7 +87,9 @@ describe('TerminalPane', () => {
     isTauriMock.mockReset();
     terminalBridgeMock.spawnPaneSession.mockReset();
     terminalBridgeMock.writePaneInput.mockReset();
+    terminalBridgeMock.closePaneSession.mockReset();
     terminalBridgeMock.subscribePaneOutput.mockReset();
+    terminalBridgeMock.subscribePaneExit.mockReset();
     terminalLoadAddonMock.mockReset();
     terminalOpenMock.mockReset();
     terminalDisposeMock.mockReset();
@@ -90,9 +98,17 @@ describe('TerminalPane', () => {
     terminalDataDisposeMock.mockReset();
     fitMock.mockReset();
     onDataHandlerRef.current = null;
+    paneExitHandlerRef.current = null;
     terminalBridgeMock.subscribePaneOutput.mockResolvedValue({
       kind: 'subscribed',
       unlisten: () => undefined,
+    });
+    terminalBridgeMock.subscribePaneExit.mockImplementation(async (_paneId, handler) => {
+      paneExitHandlerRef.current = handler;
+      return {
+        kind: 'subscribed',
+        unlisten: () => undefined,
+      };
     });
 
     Object.defineProperty(window, 'matchMedia', {
@@ -269,5 +285,64 @@ describe('TerminalPane', () => {
     onDataHandlerRef.current?.('echo test');
 
     expect(terminalBridgeMock.writePaneInput).not.toHaveBeenCalled();
+  });
+
+  it('marks the pane idle when the backend reports that the session exited', async () => {
+    isTauriMock.mockReturnValue(true);
+    terminalBridgeMock.spawnPaneSession.mockResolvedValue({ kind: 'connected' });
+
+    render(<TerminalPane workspaceId="workspace-1" paneId="pane-1" />);
+
+    await waitFor(() => {
+      expect(useAppStore.getState().workspaces[0].panes['pane-1'].status).toBe('running');
+    });
+
+    paneExitHandlerRef.current?.({
+      kind: 'exited',
+      reason: 'Shell exited',
+    });
+
+    await waitFor(() => {
+      const pane = useAppStore.getState().workspaces[0].panes['pane-1'];
+      expect(pane.status).toBe('idle');
+      expect(pane.statusReason).toBe('Shell exited');
+    });
+  });
+
+  it('requests backend teardown only when the pane has been removed from store', async () => {
+    isTauriMock.mockReturnValue(true);
+    terminalBridgeMock.spawnPaneSession.mockResolvedValue({ kind: 'connected' });
+
+    const mounted = render(<TerminalPane workspaceId="workspace-1" paneId="pane-1" />);
+
+    await waitFor(() => {
+      expect(terminalBridgeMock.spawnPaneSession).toHaveBeenCalledTimes(1);
+    });
+
+    mounted.unmount();
+
+    expect(terminalBridgeMock.closePaneSession).not.toHaveBeenCalled();
+
+    const removed = render(<TerminalPane workspaceId="workspace-1" paneId="pane-1" />);
+
+    await waitFor(() => {
+      expect(terminalBridgeMock.spawnPaneSession).toHaveBeenCalledTimes(2);
+    });
+
+    useAppStore.setState((state) => ({
+      ...state,
+      workspaces: state.workspaces.map((workspace) =>
+        workspace.id !== 'workspace-1'
+          ? workspace
+          : {
+              ...workspace,
+              panes: {},
+            },
+      ),
+    }));
+
+    removed.unmount();
+
+    expect(terminalBridgeMock.closePaneSession).toHaveBeenCalledWith('pane-1');
   });
 });

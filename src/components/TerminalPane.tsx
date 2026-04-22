@@ -3,7 +3,7 @@ import { isTauri } from '@tauri-apps/api/core';
 import type { FitAddon as FitAddonType } from 'xterm-addon-fit';
 import type { Terminal as XTerm } from 'xterm';
 import 'xterm/css/xterm.css';
-import { terminalBridge } from '../lib/tauri';
+import { PaneExitEvent, terminalBridge } from '../lib/tauri';
 import { useAppStore } from '../store/appStore';
 
 interface TerminalPaneProps {
@@ -33,6 +33,7 @@ export function TerminalPane({ workspaceId, paneId }: TerminalPaneProps) {
   const canUseInteractiveTerminal = supportsInteractiveTerminal();
   const getCurrentPane = () =>
     useAppStore.getState().workspaces.find((workspace) => workspace.id === workspaceId)?.panes[paneId];
+  const paneExistsInStore = () => Boolean(getCurrentPane());
 
   useEffect(() => {
     if (!shellType || canUseInteractiveTerminal) {
@@ -57,19 +58,32 @@ export function TerminalPane({ workspaceId, paneId }: TerminalPaneProps) {
     let terminal: XTerm | null = null;
     let fitAddon: FitAddonType | null = null;
     let isDisposed = false;
-    let unlisten: () => void = () => {};
+    let unlistenOutput: () => void = () => {};
+    let unlistenExit: () => void = () => {};
     let detachInput = () => {};
     let resizeObserver: ResizeObserver | null = null;
     let usesAnimationFrame = false;
     let fitScheduleId: number | null = null;
     let canForwardInput = false;
+    let sessionExited = false;
 
     const disableInteractivity = () => {
       canForwardInput = false;
-      unlisten();
-      unlisten = () => {};
+      unlistenOutput();
+      unlistenOutput = () => {};
       detachInput();
       detachInput = () => {};
+    };
+
+    const handleSessionExit = (event: PaneExitEvent) => {
+      sessionExited = true;
+      disableInteractivity();
+      unlistenExit();
+      unlistenExit = () => {};
+      setPaneRuntimeState(workspaceId, paneId, {
+        status: 'idle',
+        statusReason: event.reason ?? 'Terminal session ended.',
+      });
     };
 
     const fitTerminal = () => {
@@ -132,16 +146,21 @@ export function TerminalPane({ workspaceId, paneId }: TerminalPaneProps) {
       const nextUnlisten = await terminalBridge.subscribePaneOutput(paneId, (data) => {
         terminal?.write(data);
       });
+      const nextExitUnlisten = await terminalBridge.subscribePaneExit(paneId, handleSessionExit);
 
       if (isDisposed) {
         nextUnlisten.unlisten();
+        nextExitUnlisten.unlisten();
         return;
       }
 
-      unlisten = nextUnlisten.unlisten;
+      unlistenOutput = nextUnlisten.unlisten;
+      unlistenExit = nextExitUnlisten.unlisten;
 
       if (!isTauri()) {
         disableInteractivity();
+        unlistenExit();
+        unlistenExit = () => {};
         if (getCurrentPane()?.status === 'idle') {
           setPaneRuntimeState(workspaceId, paneId, {
             status: 'idle',
@@ -157,9 +176,20 @@ export function TerminalPane({ workspaceId, paneId }: TerminalPaneProps) {
 
       if (nextUnlisten.kind !== 'subscribed') {
         disableInteractivity();
+        unlistenExit();
+        unlistenExit = () => {};
         setPaneRuntimeState(workspaceId, paneId, {
           status: 'idle',
           statusReason: nextUnlisten.reason,
+        });
+        return;
+      }
+
+      if (nextExitUnlisten.kind !== 'subscribed') {
+        disableInteractivity();
+        setPaneRuntimeState(workspaceId, paneId, {
+          status: 'idle',
+          statusReason: nextExitUnlisten.reason,
         });
         return;
       }
@@ -189,7 +219,9 @@ export function TerminalPane({ workspaceId, paneId }: TerminalPaneProps) {
 
     return () => {
       isDisposed = true;
-      unlisten();
+      const shouldCloseSession = isTauri() && !sessionExited && !paneExistsInStore();
+      unlistenOutput();
+      unlistenExit();
       detachInput();
       resizeObserver?.disconnect();
       window.removeEventListener('resize', fitTerminal);
@@ -198,6 +230,10 @@ export function TerminalPane({ workspaceId, paneId }: TerminalPaneProps) {
         cancelAnimationFrame(fitScheduleId);
       } else if (fitScheduleId !== null) {
         clearTimeout(fitScheduleId);
+      }
+
+      if (shouldCloseSession) {
+        void terminalBridge.closePaneSession(paneId);
       }
 
       terminal?.dispose();

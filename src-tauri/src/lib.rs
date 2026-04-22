@@ -3,29 +3,45 @@ mod models;
 mod persistence;
 mod session;
 
-use commands::{load_persisted_state, save_persisted_state, spawn_pane_session, write_pane_input};
+use commands::{
+    close_pane_session, load_persisted_state, save_persisted_state, spawn_pane_session,
+    write_pane_input,
+};
 use session::SessionManager;
+use tauri::Manager;
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    tauri::Builder::default()
+    let app = tauri::Builder::default()
         .manage(SessionManager::default())
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
         .invoke_handler(tauri::generate_handler![
             spawn_pane_session,
             write_pane_input,
+            close_pane_session,
             load_persisted_state,
             save_persisted_state
         ])
-        .run(tauri::generate_context!())
-        .expect("error while running tauri application");
+        .build(tauri::generate_context!())
+        .expect("error while building tauri application");
+
+    app.run(|app_handle, event| {
+        if matches!(
+            event,
+            tauri::RunEvent::ExitRequested { .. } | tauri::RunEvent::Exit
+        ) {
+            if let Some(session_manager) = app_handle.try_state::<SessionManager>() {
+                let _ = session_manager.shutdown_all();
+            }
+        }
+    });
 }
 
 #[cfg(test)]
 mod tests {
     use crate::models::PersistedAppState;
-    use crate::persistence::save_state_to_path;
+    use crate::persistence::{load_state_or_default_from_path, save_state_to_path};
 
     #[test]
     fn writes_and_reads_app_state_json() {
@@ -37,5 +53,17 @@ mod tests {
         let restored = crate::persistence::load_state_from_path(&path).unwrap();
 
         assert_eq!(restored.workspaces.len(), 0);
+    }
+
+    #[test]
+    fn loads_default_app_state_when_json_is_corrupt() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("state.json");
+
+        std::fs::write(&path, "{ not valid json").unwrap();
+
+        let restored = load_state_or_default_from_path(&path).unwrap();
+
+        assert_eq!(restored, PersistedAppState::default());
     }
 }

@@ -31,6 +31,16 @@ pub fn write_pane_input(
 }
 
 #[tauri::command]
+pub fn close_pane_session(
+    session_manager: State<'_, SessionManager>,
+    pane_id: String,
+) -> Result<(), String> {
+    session_manager
+        .close_session(&pane_id)
+        .map_err(|error| error.to_string())
+}
+
+#[tauri::command]
 pub fn load_persisted_state(app: AppHandle) -> Result<PersistedAppState, String> {
     persistence::load_state(&app).map_err(|error| error.to_string())
 }

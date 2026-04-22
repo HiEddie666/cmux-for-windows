@@ -104,6 +104,18 @@ describe('createTerminalBridge', () => {
     });
   });
 
+  it('sends explicit close requests for pane sessions', async () => {
+    isTauriMock.mockReturnValue(true);
+    const invoke = vi.fn().mockResolvedValue(undefined);
+    const bridge = createTerminalBridge(invoke as never, defaultListenMock as never);
+
+    await bridge.closePaneSession('pane-1');
+
+    expect(invoke).toHaveBeenCalledWith('close_pane_session', {
+      paneId: 'pane-1',
+    });
+  });
+
   it('can recover subscriptions after a listen failure', async () => {
     isTauriMock.mockReturnValue(true);
     const nextUnlisten = vi.fn();
@@ -126,5 +138,15 @@ describe('createTerminalBridge', () => {
       unlisten: nextUnlisten,
     });
     expect(listen).toHaveBeenNthCalledWith(2, 'pane-output:pane-2', expect.any(Function));
+  });
+
+  it('subscribes to pane exit events independently from output', async () => {
+    isTauriMock.mockReturnValue(true);
+    const listen = vi.fn().mockResolvedValue(vi.fn());
+    const bridge = createTerminalBridge(defaultInvokeMock as never, listen as never);
+
+    await bridge.subscribePaneExit('pane-1', vi.fn());
+
+    expect(listen).toHaveBeenCalledWith('pane-exit:pane-1', expect.any(Function));
   });
 });
