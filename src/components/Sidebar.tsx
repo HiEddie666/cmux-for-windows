@@ -31,6 +31,13 @@ function SidebarRow({ label, value, muted = false }: { label: string; value: Rea
 
 export function Sidebar({ workspace }: { workspace: WorkspaceState }) {
   const snapshot = workspace.sidebarSnapshot;
+  const gitStatus = !snapshot.lastObservedAt
+    ? { branch: 'Not observed yet', state: 'Unknown', tone: 'text-zinc-500' }
+    : !snapshot.gitBranch
+    ? { branch: 'No repository', state: 'Not a repo', tone: 'text-zinc-500' }
+    : snapshot.gitDirty
+    ? { branch: snapshot.gitBranch, state: 'Dirty', tone: 'text-amber-300' }
+    : { branch: snapshot.gitBranch, state: 'Clean', tone: 'text-emerald-300' };
 
   return (
     <aside className="flex w-80 flex-col gap-3 border-r border-zinc-900/80 bg-[linear-gradient(180deg,rgba(9,9,11,0.98),rgba(4,4,5,0.96))] p-3 text-zinc-300">
@@ -41,13 +48,11 @@ export function Sidebar({ workspace }: { workspace: WorkspaceState }) {
       </SidebarSection>
 
       <SidebarSection icon={<GitBranch size={14} />} title="Git">
-        <SidebarRow label="Branch" value={snapshot.gitBranch ?? 'No repository'} muted={!snapshot.gitBranch} />
+        <SidebarRow label="Branch" value={gitStatus.branch} muted={!snapshot.gitBranch} />
         <SidebarRow
           label="State"
           value={
-            <span className={snapshot.gitDirty ? 'text-amber-300' : 'text-emerald-300'}>
-              {snapshot.gitDirty ? 'Dirty' : 'Clean'}
-            </span>
+            <span className={gitStatus.tone}>{gitStatus.state}</span>
           }
         />
       </SidebarSection>

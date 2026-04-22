@@ -10,8 +10,12 @@ const normalizeKey = (key: string) => {
   return key;
 };
 
+const isXtermHelperTextarea = (target: EventTarget | null) =>
+  target instanceof HTMLTextAreaElement && target.classList.contains('xterm-helper-textarea');
+
 const isEditableTarget = (target: EventTarget | null) =>
   target instanceof HTMLElement &&
+  !isXtermHelperTextarea(target) &&
   (target.isContentEditable || ['INPUT', 'TEXTAREA', 'SELECT'].includes(target.tagName));
 
 const toShortcutKey = (event: KeyboardEvent) => {

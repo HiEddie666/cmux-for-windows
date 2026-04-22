@@ -1,4 +1,5 @@
 import type { ReactNode } from 'react';
+import { isTauri } from '@tauri-apps/api/core';
 import { open } from '@tauri-apps/plugin-dialog';
 import { ChevronRight, Command, FolderOpen, PanelBottomDashed, PanelRightDashed, Rows3, X } from 'lucide-react';
 import { LayoutRenderer } from './components/LayoutRenderer';
@@ -7,6 +8,8 @@ import { WorkspaceTabs } from './components/WorkspaceTabs';
 import { useKeyboardShortcuts } from './hooks/useKeyboardShortcuts';
 import { useAppStore } from './store/appStore';
 import { BinaryLayoutNode, LayoutTree, WorkspaceState } from './types';
+
+const BROWSER_PREVIEW_WORKSPACE = 'browser://preview-workspace';
 
 const toLegacyLayoutTree = (node: BinaryLayoutNode, panes: WorkspaceState['panes']): LayoutTree => {
   if (node.kind === 'pane') {
@@ -83,6 +86,11 @@ function App() {
   });
 
   const handleCreateWorkspace = async () => {
+    if (!isTauri()) {
+      createWorkspace(BROWSER_PREVIEW_WORKSPACE);
+      return;
+    }
+
     const selected = await open({
       directory: true,
       multiple: false,
@@ -109,6 +117,11 @@ function App() {
             Create a workspace from a real directory, then use tab-level attention signals, sidebar summaries,
             and split shortcuts to move without touching the mouse.
           </p>
+          {!isTauri() && (
+            <p className="mt-3 max-w-xl text-sm leading-6 text-zinc-500">
+              Browser preview mode uses a local mock workspace instead of the native folder picker.
+            </p>
+          )}
           <div className="mt-8 flex flex-wrap gap-3">
             <button
               type="button"
