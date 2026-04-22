@@ -4,8 +4,14 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import App from '../App';
 import { useAppStore } from '../store/appStore';
 
-const openMock = vi.fn();
-const isTauriMock = vi.fn();
+const { openMock, isTauriMock, loadPersistedStateMock, subscribeToControlStateUpdatesMock, syncControlStateMock } =
+  vi.hoisted(() => ({
+    openMock: vi.fn(),
+    isTauriMock: vi.fn(),
+    loadPersistedStateMock: vi.fn(),
+    subscribeToControlStateUpdatesMock: vi.fn(),
+    syncControlStateMock: vi.fn(),
+  }));
 
 vi.mock('@tauri-apps/plugin-dialog', () => ({
   open: (...args: unknown[]) => openMock(...args),
@@ -13,6 +19,12 @@ vi.mock('@tauri-apps/plugin-dialog', () => ({
 
 vi.mock('@tauri-apps/api/core', () => ({
   isTauri: () => isTauriMock(),
+}));
+
+vi.mock('../lib/tauri', () => ({
+  loadPersistedState: (...args: unknown[]) => loadPersistedStateMock(...args),
+  subscribeToControlStateUpdates: (...args: unknown[]) => subscribeToControlStateUpdatesMock(...args),
+  syncControlState: (...args: unknown[]) => syncControlStateMock(...args),
 }));
 
 afterEach(() => {
@@ -23,6 +35,12 @@ describe('App workspace creation', () => {
   beforeEach(() => {
     openMock.mockReset();
     isTauriMock.mockReset();
+    loadPersistedStateMock.mockReset();
+    subscribeToControlStateUpdatesMock.mockReset();
+    syncControlStateMock.mockReset();
+    loadPersistedStateMock.mockResolvedValue(null);
+    subscribeToControlStateUpdatesMock.mockResolvedValue(() => undefined);
+    syncControlStateMock.mockResolvedValue(null);
     useAppStore.setState((state) => ({
       ...state,
       workspaces: [],
@@ -36,6 +54,7 @@ describe('App workspace creation', () => {
 
     render(<App />);
 
+    await screen.findByRole('button', { name: 'Create Workspace' });
     await userEvent.click(screen.getByRole('button', { name: 'Create Workspace' }));
 
     await waitFor(() => {
@@ -53,6 +72,7 @@ describe('App workspace creation', () => {
 
     render(<App />);
 
+    await screen.findByRole('button', { name: 'Create Workspace' });
     await userEvent.click(screen.getByRole('button', { name: 'Create Workspace' }));
 
     await waitFor(() => {
@@ -65,5 +85,15 @@ describe('App workspace creation', () => {
       title: 'Select workspace folder',
     });
     expect(useAppStore.getState().workspaces[0].rootPath).toBe('C:/repo');
+  });
+
+  it('holds the empty-state controls until control-state bootstrap completes', async () => {
+    isTauriMock.mockReturnValue(false);
+    loadPersistedStateMock.mockImplementation(() => new Promise(() => undefined));
+
+    render(<App />);
+
+    expect(screen.getByText('Restoring workspace state...')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Create Workspace' })).not.toBeInTheDocument();
   });
 });

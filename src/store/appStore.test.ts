@@ -406,4 +406,289 @@ describe('appStore', () => {
 
     stop();
   });
+
+  it('preserves later local edits when a stale sync response arrives after another local mutation', async () => {
+    const store = createAppStore();
+    let resolveFirstSync:
+      | ((value: {
+          applied: boolean;
+          state: ControlStateSyncPayload;
+        }) => void)
+      | undefined;
+    const syncControlState = vi
+      .fn()
+      .mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            resolveFirstSync = resolve;
+          }),
+      )
+      .mockResolvedValueOnce({
+        applied: true,
+        state: {
+          revision: 3,
+          controlApi: {
+            status: 'available',
+            address: '127.0.0.1:41731',
+          },
+          activeWorkspaceId: 'workspace-1',
+          nextWorkspaceNumber: 2,
+          workspaces: [
+            {
+              id: 'workspace-1',
+              name: 'Workspace 1',
+              rootPath: 'C:/repo',
+              layoutTree: { kind: 'pane', paneId: 'pane-1' },
+              panes: {
+                'pane-1': {
+                  id: 'pane-1',
+                  workspaceId: 'workspace-1',
+                  shellType: 'powershell',
+                  title: 'PowerShell',
+                  status: 'needs_input',
+                  statusReason: 'second edit',
+                  createdAt: '2026-04-22T00:00:00.000Z',
+                },
+              },
+              activePaneId: 'pane-1',
+              sidebarSnapshot: {
+                rootPath: 'C:/repo',
+                gitDirty: false,
+                activePorts: [],
+                sessionSummaries: [
+                  {
+                    paneId: 'pane-1',
+                    shellType: 'powershell',
+                    status: 'needs_input',
+                    reason: 'second edit',
+                  },
+                ],
+              },
+              createdAt: '2026-04-22T00:00:00.000Z',
+              updatedAt: '2026-04-22T00:00:02.000Z',
+            },
+          ],
+        },
+      });
+
+    const stop = await startControlStateBridge(store, {
+      loadPersistedState: async () => ({
+        revision: 1,
+        controlApi: {
+          status: 'available',
+          address: '127.0.0.1:41731',
+        },
+        activeWorkspaceId: 'workspace-1',
+        nextWorkspaceNumber: 2,
+        workspaces: [
+          {
+            id: 'workspace-1',
+            name: 'Workspace 1',
+            rootPath: 'C:/repo',
+            layoutTree: { kind: 'pane', paneId: 'pane-1' },
+            panes: {
+              'pane-1': {
+                id: 'pane-1',
+                workspaceId: 'workspace-1',
+                shellType: 'powershell',
+                title: 'PowerShell',
+                status: 'idle',
+                createdAt: '2026-04-22T00:00:00.000Z',
+              },
+            },
+            activePaneId: 'pane-1',
+            sidebarSnapshot: {
+              rootPath: 'C:/repo',
+              gitDirty: false,
+              activePorts: [],
+              sessionSummaries: [],
+            },
+            createdAt: '2026-04-22T00:00:00.000Z',
+            updatedAt: '2026-04-22T00:00:00.000Z',
+          },
+        ],
+      }),
+      syncControlState,
+      subscribeToControlStateUpdates: async () => () => undefined,
+    });
+
+    syncControlState.mockClear();
+    store.getState().setPaneStatus('workspace-1', 'pane-1', 'running', 'first edit');
+    await vi.waitFor(() => {
+      expect(syncControlState).toHaveBeenCalledTimes(1);
+    });
+
+    store.getState().setPaneStatus('workspace-1', 'pane-1', 'needs_input', 'second edit');
+    resolveFirstSync?.({
+      applied: false,
+      state: {
+        revision: 2,
+        controlApi: {
+          status: 'available',
+          address: '127.0.0.1:41731',
+        },
+        activeWorkspaceId: 'workspace-1',
+        nextWorkspaceNumber: 2,
+        workspaces: [
+          {
+            id: 'workspace-1',
+            name: 'Workspace 1',
+            rootPath: 'C:/repo',
+            layoutTree: { kind: 'pane', paneId: 'pane-1' },
+            panes: {
+              'pane-1': {
+                id: 'pane-1',
+                workspaceId: 'workspace-1',
+                shellType: 'powershell',
+                title: 'PowerShell',
+                status: 'idle',
+                createdAt: '2026-04-22T00:00:00.000Z',
+              },
+            },
+            activePaneId: 'pane-1',
+            sidebarSnapshot: {
+              rootPath: 'C:/repo',
+              gitDirty: false,
+              activePorts: [],
+              sessionSummaries: [],
+            },
+            createdAt: '2026-04-22T00:00:00.000Z',
+            updatedAt: '2026-04-22T00:00:01.000Z',
+          },
+        ],
+      },
+    });
+
+    await vi.waitFor(() => {
+      expect(syncControlState).toHaveBeenCalledTimes(2);
+    });
+
+    expect(store.getState().workspaces[0].panes['pane-1'].status).toBe('needs_input');
+    expect(store.getState().workspaces[0].panes['pane-1'].statusReason).toBe('second edit');
+    expect(syncControlState).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        revision: 2,
+        workspaces: [
+          expect.objectContaining({
+            panes: expect.objectContaining({
+              'pane-1': expect.objectContaining({
+                status: 'needs_input',
+                statusReason: 'second edit',
+              }),
+            }),
+          }),
+        ],
+      }),
+    );
+
+    stop();
+  });
+
+  it('hydrates the backend authoritative workspace payload after a successful sync', async () => {
+    const store = createAppStore();
+    const syncControlState = vi.fn().mockResolvedValue({
+      applied: true,
+      state: {
+        revision: 2,
+        controlApi: {
+          status: 'available',
+          address: '127.0.0.1:41731',
+        },
+        activeWorkspaceId: 'workspace-1',
+        nextWorkspaceNumber: 2,
+        workspaces: [
+          {
+            id: 'workspace-1',
+            name: 'Workspace 1',
+            rootPath: 'C:/repo',
+            layoutTree: { kind: 'pane', paneId: 'pane-1' },
+            panes: {
+              'pane-1': {
+                id: 'pane-1',
+                workspaceId: 'workspace-1',
+                shellType: 'powershell',
+                title: 'PowerShell',
+                status: 'running',
+                createdAt: '2026-04-22T00:00:00.000Z',
+              },
+            },
+            activePaneId: 'pane-1',
+            sidebarSnapshot: {
+              rootPath: 'C:/repo',
+              gitDirty: true,
+              activePorts: [41731],
+              sessionSummaries: [
+                {
+                  paneId: 'pane-1',
+                  shellType: 'powershell',
+                  status: 'running',
+                },
+              ],
+            },
+            createdAt: '2026-04-22T00:00:00.000Z',
+            updatedAt: '2026-04-22T00:00:01.000Z',
+          },
+        ],
+      },
+    });
+
+    const stop = await startControlStateBridge(store, {
+      loadPersistedState: async () => ({
+        revision: 1,
+        controlApi: {
+          status: 'available',
+          address: '127.0.0.1:41731',
+        },
+        activeWorkspaceId: 'workspace-1',
+        nextWorkspaceNumber: 2,
+        workspaces: [
+          {
+            id: 'workspace-1',
+            name: 'Workspace 1',
+            rootPath: 'C:/repo',
+            layoutTree: { kind: 'pane', paneId: 'pane-1' },
+            panes: {
+              'pane-1': {
+                id: 'pane-1',
+                workspaceId: 'workspace-1',
+                shellType: 'powershell',
+                title: 'PowerShell',
+                status: 'idle',
+                createdAt: '2026-04-22T00:00:00.000Z',
+              },
+            },
+            activePaneId: 'pane-1',
+            sidebarSnapshot: {
+              rootPath: 'C:/repo',
+              gitDirty: false,
+              activePorts: [],
+              sessionSummaries: [],
+            },
+            createdAt: '2026-04-22T00:00:00.000Z',
+            updatedAt: '2026-04-22T00:00:00.000Z',
+          },
+        ],
+      }),
+      syncControlState,
+      subscribeToControlStateUpdates: async () => () => undefined,
+    });
+
+    syncControlState.mockClear();
+    store.getState().setPaneStatus('workspace-1', 'pane-1', 'running');
+
+    await vi.waitFor(() => {
+      expect(store.getState().controlStateRevision).toBe(2);
+    });
+
+    expect(store.getState().workspaces[0].sidebarSnapshot.activePorts).toEqual([41731]);
+    expect(store.getState().workspaces[0].sidebarSnapshot.sessionSummaries).toEqual([
+      {
+        paneId: 'pane-1',
+        shellType: 'powershell',
+        status: 'running',
+      },
+    ]);
+
+    stop();
+  });
 });

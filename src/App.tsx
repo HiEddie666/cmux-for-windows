@@ -1,4 +1,4 @@
-import { useEffect, type ReactNode } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
 import { isTauri } from '@tauri-apps/api/core';
 import { open } from '@tauri-apps/plugin-dialog';
 import { ChevronRight, Command, FolderOpen, PanelBottomDashed, PanelRightDashed, Rows3, X } from 'lucide-react';
@@ -21,6 +21,7 @@ function ShortcutHint({ icon, label }: { icon: ReactNode; label: string }) {
 }
 
 function App() {
+  const [controlBridgeReady, setControlBridgeReady] = useState(false);
   const workspaces = useAppStore((state) => state.workspaces);
   const activeWorkspaceId = useAppStore((state) => state.activeWorkspaceId);
   const controlApi = useAppStore((state) => state.controlApi);
@@ -50,6 +51,7 @@ function App() {
       }
 
       stop = cleanup;
+      setControlBridgeReady(true);
     });
 
     return () => {
@@ -90,6 +92,23 @@ function App() {
       }
     },
   });
+
+  if (!controlBridgeReady) {
+    return (
+      <main className="flex min-h-screen items-center justify-center bg-[radial-gradient(circle_at_top,rgba(59,130,246,0.14),transparent_35%),linear-gradient(180deg,#09090b_0%,#020617_100%)] px-6 text-zinc-100">
+        <section className="w-full max-w-xl rounded-[28px] border border-zinc-800/80 bg-zinc-950/80 p-8 shadow-[0_30px_120px_rgba(2,6,23,0.8)] backdrop-blur">
+          <div className="inline-flex items-center gap-2 rounded-full border border-sky-500/20 bg-sky-500/10 px-3 py-1 text-[11px] font-medium uppercase tracking-[0.22em] text-sky-200">
+            <FolderOpen size={14} />
+            Workspace Shell
+          </div>
+          <h1 className="mt-6 text-3xl font-semibold tracking-tight text-white">Restoring workspace state...</h1>
+          <p className="mt-4 text-sm leading-6 text-zinc-400">
+            Loading persisted workspaces and connecting the local control bridge before the UI becomes editable.
+          </p>
+        </section>
+      </main>
+    );
+  }
 
   const handleCreateWorkspace = async () => {
     if (!isTauri()) {

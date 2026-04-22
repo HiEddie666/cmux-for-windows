@@ -329,6 +329,17 @@ interface ControlStateSyncResult {
   state: ControlStateSyncPayload;
 }
 
+function withControlStateMeta(
+  payload: ControlStateSyncPayload,
+  authoritative: ControlStateSyncPayload,
+): ControlStateSyncPayload {
+  return {
+    ...payload,
+    revision: authoritative.revision,
+    controlApi: authoritative.controlApi,
+  };
+}
+
 export async function startControlStateBridge(
   store: Pick<StoreApi<AppStoreState>, 'getState' | 'subscribe'>,
   bridge: ControlStateBridge,
@@ -337,18 +348,12 @@ export async function startControlStateBridge(
   let syncQueued = false;
   let syncInFlight = false;
   let stopped = false;
+  let latestLocalMutation = 0;
+  let pendingLocalMutation = 0;
+  let pendingLocalPayload: ControlStateSyncPayload | null = null;
   const applyRemotePayload = (payload: ControlStateSyncPayload) => {
     applyingRemoteUpdate = true;
     store.getState().hydrateControlState(payload);
-    applyingRemoteUpdate = false;
-  };
-  const applySyncResult = (result: ControlStateSyncResult) => {
-    applyingRemoteUpdate = true;
-    if (result.applied) {
-      store.getState().reconcileControlStateMeta(result.state);
-    } else {
-      store.getState().hydrateControlState(result.state);
-    }
     applyingRemoteUpdate = false;
   };
 
@@ -371,11 +376,40 @@ export async function startControlStateBridge(
       return;
     }
 
+    const payload = pendingLocalPayload;
+    if (!payload) {
+      syncQueued = false;
+      return;
+    }
+
     syncQueued = false;
     syncInFlight = true;
-    const result = await bridge.syncControlState(getControlStateSyncPayload(store.getState()));
+    const inFlightMutation = pendingLocalMutation;
+    const result = await bridge.syncControlState(payload);
     if (result) {
-      applySyncResult(result);
+      if (result.applied) {
+        if (pendingLocalMutation === inFlightMutation) {
+          pendingLocalPayload = null;
+          applyRemotePayload(result.state);
+        } else if (pendingLocalPayload) {
+          pendingLocalPayload = withControlStateMeta(pendingLocalPayload, result.state);
+          applyingRemoteUpdate = true;
+          store.getState().reconcileControlStateMeta(result.state);
+          applyingRemoteUpdate = false;
+          syncQueued = true;
+        }
+      } else {
+        if (pendingLocalMutation === inFlightMutation) {
+          pendingLocalPayload = null;
+          applyRemotePayload(result.state);
+        } else {
+          pendingLocalPayload = withControlStateMeta(pendingLocalPayload ?? payload, result.state);
+          applyingRemoteUpdate = true;
+          store.getState().reconcileControlStateMeta(result.state);
+          applyingRemoteUpdate = false;
+          syncQueued = true;
+        }
+      }
     }
     syncInFlight = false;
 
@@ -389,6 +423,9 @@ export async function startControlStateBridge(
       return;
     }
 
+    latestLocalMutation += 1;
+    pendingLocalMutation = latestLocalMutation;
+    pendingLocalPayload = getControlStateSyncPayload(store.getState());
     syncQueued = true;
     void flushSync();
   });
