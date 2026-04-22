@@ -1,10 +1,35 @@
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
+const { isTauriMock, defaultInvokeMock, defaultListenMock } = vi.hoisted(() => ({
+  isTauriMock: vi.fn(),
+  defaultInvokeMock: vi.fn(),
+  defaultListenMock: vi.fn(),
+}));
+
+vi.mock('@tauri-apps/api/core', () => ({
+  isTauri: () => isTauriMock(),
+  invoke: (...args: unknown[]) => defaultInvokeMock(...args),
+}));
+
+vi.mock('@tauri-apps/api/event', () => ({
+  listen: (...args: unknown[]) => defaultListenMock(...args),
+}));
+
 import { createTerminalBridge } from './tauri';
 
 describe('createTerminalBridge', () => {
+  beforeEach(() => {
+    vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
   it('calls invoke with workspace and pane identifiers', async () => {
+    isTauriMock.mockReturnValue(true);
     const invoke = vi.fn().mockResolvedValue(undefined);
-    const bridge = createTerminalBridge(invoke as never);
+    const bridge = createTerminalBridge(invoke as never, defaultListenMock as never);
 
     await bridge.spawnPaneSession('workspace-1', 'pane-1', 'powershell');
 
@@ -13,5 +38,93 @@ describe('createTerminalBridge', () => {
       paneId: 'pane-1',
       shellType: 'powershell',
     });
+  });
+
+  it('returns noop results outside Tauri without invoking backend APIs', async () => {
+    isTauriMock.mockReturnValue(false);
+    defaultInvokeMock.mockReset();
+    defaultListenMock.mockReset();
+
+    const bridge = createTerminalBridge();
+    const spawnResult = await bridge.spawnPaneSession('workspace-1', 'pane-1', 'powershell');
+    const subscribeResult = await bridge.subscribePaneOutput('pane-1', vi.fn());
+
+    expect(spawnResult).toEqual({
+      kind: 'noop',
+      reason: 'Terminal bridge is inactive outside Tauri.',
+    });
+    expect(subscribeResult.kind).toBe('noop');
+    expect(defaultInvokeMock).not.toHaveBeenCalled();
+    expect(defaultListenMock).not.toHaveBeenCalled();
+  });
+
+  it('does not brick later pane spawns after one invoke failure', async () => {
+    isTauriMock.mockReturnValue(true);
+    const invoke = vi
+      .fn()
+      .mockRejectedValueOnce(new Error('missing command'))
+      .mockResolvedValueOnce(undefined);
+    const bridge = createTerminalBridge(invoke as never, defaultListenMock as never);
+
+    const first = await bridge.spawnPaneSession('workspace-1', 'pane-1', 'powershell');
+    const second = await bridge.spawnPaneSession('workspace-1', 'pane-2', 'cmd');
+
+    expect(first).toEqual({
+      kind: 'unavailable',
+      reason: 'Terminal backend unavailable until Task 6 lands.',
+    });
+    expect(second).toEqual({ kind: 'connected' });
+    expect(invoke).toHaveBeenNthCalledWith(2, 'spawn_pane_session', {
+      workspaceId: 'workspace-1',
+      paneId: 'pane-2',
+      shellType: 'cmd',
+    });
+  });
+
+  it('does not block later spawns after a write failure', async () => {
+    isTauriMock.mockReturnValue(true);
+    const invoke = vi
+      .fn()
+      .mockRejectedValueOnce(new Error('pipe closed'))
+      .mockResolvedValueOnce(undefined);
+    const bridge = createTerminalBridge(invoke as never, defaultListenMock as never);
+
+    await bridge.writePaneInput('pane-1', 'dir');
+    const spawnResult = await bridge.spawnPaneSession('workspace-1', 'pane-2', 'powershell');
+
+    expect(spawnResult).toEqual({ kind: 'connected' });
+    expect(invoke).toHaveBeenNthCalledWith(1, 'write_pane_input', {
+      paneId: 'pane-1',
+      data: 'dir',
+    });
+    expect(invoke).toHaveBeenNthCalledWith(2, 'spawn_pane_session', {
+      workspaceId: 'workspace-1',
+      paneId: 'pane-2',
+      shellType: 'powershell',
+    });
+  });
+
+  it('can recover subscriptions after a listen failure', async () => {
+    isTauriMock.mockReturnValue(true);
+    const nextUnlisten = vi.fn();
+    const listen = vi
+      .fn()
+      .mockRejectedValueOnce(new Error('event missing'))
+      .mockResolvedValueOnce(nextUnlisten);
+    const bridge = createTerminalBridge(defaultInvokeMock as never, listen as never);
+
+    const first = await bridge.subscribePaneOutput('pane-1', vi.fn());
+    const second = await bridge.subscribePaneOutput('pane-2', vi.fn());
+
+    expect(first).toEqual({
+      kind: 'unavailable',
+      reason: 'Terminal backend unavailable until Task 6 lands.',
+      unlisten: expect.any(Function),
+    });
+    expect(second).toEqual({
+      kind: 'subscribed',
+      unlisten: nextUnlisten,
+    });
+    expect(listen).toHaveBeenNthCalledWith(2, 'pane-output:pane-2', expect.any(Function));
   });
 });

@@ -51,18 +51,9 @@ export function createTerminalBridge(
   invokeImpl: InvokeFn = tauriInvoke,
   listenImpl: ListenFn = tauriListen,
 ): TerminalBridge {
-  let isDisabled = false;
-  const disableBridge = (action: string, error: unknown) => {
-    if (!isDisabled) {
-      warnBridgeFailure(action, error);
-    }
-
-    isDisabled = true;
-  };
-
   return {
     async spawnPaneSession(workspaceId, paneId, shellType) {
-      if (isDisabled || shouldUseNoopBridge(invokeImpl, listenImpl)) {
+      if (shouldUseNoopBridge(invokeImpl, listenImpl)) {
         return { kind: 'noop', reason: BRIDGE_NOOP_REASON };
       }
 
@@ -74,23 +65,23 @@ export function createTerminalBridge(
         });
         return { kind: 'connected' };
       } catch (error) {
-        disableBridge('spawnPaneSession', error);
+        warnBridgeFailure('spawnPaneSession', error);
         return { kind: 'unavailable', reason: BRIDGE_UNAVAILABLE_REASON };
       }
     },
     async writePaneInput(paneId, data) {
-      if (isDisabled || shouldUseNoopBridge(invokeImpl, listenImpl)) {
+      if (shouldUseNoopBridge(invokeImpl, listenImpl)) {
         return;
       }
 
       try {
         await invokeImpl('write_pane_input', { paneId, data });
       } catch (error) {
-        disableBridge('writePaneInput', error);
+        warnBridgeFailure('writePaneInput', error);
       }
     },
     async subscribePaneOutput(paneId, callback) {
-      if (isDisabled || shouldUseNoopBridge(invokeImpl, listenImpl)) {
+      if (shouldUseNoopBridge(invokeImpl, listenImpl)) {
         return { kind: 'noop', reason: BRIDGE_NOOP_REASON, unlisten: noopUnlisten };
       }
 
@@ -100,7 +91,7 @@ export function createTerminalBridge(
         });
         return { kind: 'subscribed', unlisten };
       } catch (error) {
-        disableBridge('subscribePaneOutput', error);
+        warnBridgeFailure('subscribePaneOutput', error);
         return { kind: 'unavailable', reason: BRIDGE_UNAVAILABLE_REASON, unlisten: noopUnlisten };
       }
     },

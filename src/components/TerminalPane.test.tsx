@@ -3,13 +3,30 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { TerminalPane } from './TerminalPane';
 import { useAppStore } from '../store/appStore';
 
-const { isTauriMock, terminalBridgeMock } = vi.hoisted(() => ({
+const {
+  isTauriMock,
+  terminalBridgeMock,
+  terminalLoadAddonMock,
+  terminalOpenMock,
+  terminalDisposeMock,
+  terminalWriteMock,
+  terminalWritelnMock,
+  terminalDataDisposeMock,
+  fitMock,
+} = vi.hoisted(() => ({
   isTauriMock: vi.fn(),
   terminalBridgeMock: {
     spawnPaneSession: vi.fn(),
     writePaneInput: vi.fn(),
     subscribePaneOutput: vi.fn(),
   },
+  terminalLoadAddonMock: vi.fn(),
+  terminalOpenMock: vi.fn(),
+  terminalDisposeMock: vi.fn(),
+  terminalWriteMock: vi.fn(),
+  terminalWritelnMock: vi.fn(),
+  terminalDataDisposeMock: vi.fn(),
+  fitMock: vi.fn(),
 }));
 
 vi.mock('@tauri-apps/api/core', () => ({
@@ -22,20 +39,32 @@ vi.mock('../lib/tauri', () => ({
 
 vi.mock('xterm', () => ({
   Terminal: class {
-    loadAddon() {}
-    open() {}
-    onData() {
-      return { dispose() {} };
+    loadAddon() {
+      terminalLoadAddonMock();
     }
-    write() {}
-    writeln() {}
-    dispose() {}
+    open() {
+      terminalOpenMock();
+    }
+    onData() {
+      return { dispose: terminalDataDisposeMock };
+    }
+    write(data: string) {
+      terminalWriteMock(data);
+    }
+    writeln(data: string) {
+      terminalWritelnMock(data);
+    }
+    dispose() {
+      terminalDisposeMock();
+    }
   },
 }));
 
 vi.mock('xterm-addon-fit', () => ({
   FitAddon: class {
-    fit() {}
+    fit() {
+      fitMock();
+    }
   },
 }));
 
@@ -48,6 +77,13 @@ describe('TerminalPane', () => {
     terminalBridgeMock.spawnPaneSession.mockReset();
     terminalBridgeMock.writePaneInput.mockReset();
     terminalBridgeMock.subscribePaneOutput.mockReset();
+    terminalLoadAddonMock.mockReset();
+    terminalOpenMock.mockReset();
+    terminalDisposeMock.mockReset();
+    terminalWriteMock.mockReset();
+    terminalWritelnMock.mockReset();
+    terminalDataDisposeMock.mockReset();
+    fitMock.mockReset();
     terminalBridgeMock.subscribePaneOutput.mockResolvedValue({
       kind: 'subscribed',
       unlisten: () => undefined,
@@ -145,5 +181,42 @@ describe('TerminalPane', () => {
       expect(pane.status).toBe('idle');
       expect(pane.statusReason).toBe('Terminal backend unavailable until Task 6 lands.');
     });
+  });
+
+  it('can recover a pane from needs_input to running when the session connects', async () => {
+    isTauriMock.mockReturnValue(true);
+    terminalBridgeMock.spawnPaneSession.mockResolvedValue({ kind: 'connected' });
+    useAppStore.getState().setPaneStatus('workspace-1', 'pane-1', 'needs_input', 'Approve pending command');
+
+    render(<TerminalPane workspaceId="workspace-1" paneId="pane-1" />);
+
+    await waitFor(() => {
+      const pane = useAppStore.getState().workspaces[0].panes['pane-1'];
+      expect(pane.status).toBe('running');
+      expect(pane.statusReason).toBeUndefined();
+    });
+  });
+
+  it('cleans up listeners and terminal resources on unmount', async () => {
+    isTauriMock.mockReturnValue(true);
+    terminalBridgeMock.spawnPaneSession.mockResolvedValue({ kind: 'connected' });
+    const unlisten = vi.fn();
+    terminalBridgeMock.subscribePaneOutput.mockResolvedValue({
+      kind: 'subscribed',
+      unlisten,
+    });
+
+    const { unmount } = render(<TerminalPane workspaceId="workspace-1" paneId="pane-1" />);
+
+    await waitFor(() => {
+      expect(terminalLoadAddonMock).toHaveBeenCalledTimes(1);
+      expect(terminalOpenMock).toHaveBeenCalledTimes(1);
+    });
+
+    unmount();
+
+    expect(unlisten).toHaveBeenCalledTimes(1);
+    expect(terminalDataDisposeMock).toHaveBeenCalledTimes(1);
+    expect(terminalDisposeMock).toHaveBeenCalledTimes(1);
   });
 });

@@ -31,29 +31,19 @@ export function TerminalPane({ workspaceId, paneId }: TerminalPaneProps) {
   );
   const setPaneRuntimeState = useAppStore((state) => state.setPaneRuntimeState);
   const canUseInteractiveTerminal = supportsInteractiveTerminal();
-  const updatePaneRuntimeState = (runtime: Parameters<typeof setPaneRuntimeState>[2]) => {
-    const currentPane = useAppStore
-      .getState()
-      .workspaces.find((workspace) => workspace.id === workspaceId)
-      ?.panes[paneId];
-
-    if (!currentPane) {
-      return;
-    }
-
-    if (currentPane.status === 'needs_input' && runtime.status !== 'needs_input') {
-      return;
-    }
-
-    setPaneRuntimeState(workspaceId, paneId, runtime);
-  };
+  const getCurrentPane = () =>
+    useAppStore.getState().workspaces.find((workspace) => workspace.id === workspaceId)?.panes[paneId];
 
   useEffect(() => {
     if (!shellType || canUseInteractiveTerminal) {
       return;
     }
 
-    updatePaneRuntimeState({
+    if (getCurrentPane()?.status !== 'idle') {
+      return;
+    }
+
+    setPaneRuntimeState(workspaceId, paneId, {
       status: 'idle',
       statusReason: 'Terminal preview is inactive in this environment.',
     });
@@ -138,10 +128,13 @@ export function TerminalPane({ workspaceId, paneId }: TerminalPaneProps) {
       unlisten = nextUnlisten.unlisten;
 
       if (!isTauri()) {
-        updatePaneRuntimeState({
-          status: 'idle',
-          statusReason: 'Browser preview mode: terminal session bridge is inactive.',
-        });
+        if (getCurrentPane()?.status === 'idle') {
+          setPaneRuntimeState(workspaceId, paneId, {
+            status: 'idle',
+            statusReason: 'Browser preview mode: terminal session bridge is inactive.',
+          });
+        }
+
         createPreviewMessage(workspaceId, paneId, shellType).forEach((line) => {
           terminal?.writeln(line);
         });
@@ -149,14 +142,14 @@ export function TerminalPane({ workspaceId, paneId }: TerminalPaneProps) {
       }
 
       if (nextUnlisten.kind !== 'subscribed') {
-        updatePaneRuntimeState({
+        setPaneRuntimeState(workspaceId, paneId, {
           status: 'idle',
           statusReason: nextUnlisten.reason,
         });
         return;
       }
 
-      updatePaneRuntimeState({
+      setPaneRuntimeState(workspaceId, paneId, {
         status: 'running',
         statusReason: null,
       });
@@ -167,14 +160,14 @@ export function TerminalPane({ workspaceId, paneId }: TerminalPaneProps) {
       }
 
       if (spawnResult.kind === 'connected') {
-        updatePaneRuntimeState({
+        setPaneRuntimeState(workspaceId, paneId, {
           status: 'running',
           statusReason: null,
         });
         return;
       }
 
-      updatePaneRuntimeState({
+      setPaneRuntimeState(workspaceId, paneId, {
         status: 'idle',
         statusReason: spawnResult.reason,
       });
