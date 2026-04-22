@@ -7,27 +7,8 @@ import { Sidebar } from './components/Sidebar';
 import { WorkspaceTabs } from './components/WorkspaceTabs';
 import { useKeyboardShortcuts } from './hooks/useKeyboardShortcuts';
 import { useAppStore } from './store/appStore';
-import { BinaryLayoutNode, LayoutTree, WorkspaceState } from './types';
 
 const BROWSER_PREVIEW_WORKSPACE = 'browser://preview-workspace';
-
-const toLegacyLayoutTree = (node: BinaryLayoutNode, panes: WorkspaceState['panes']): LayoutTree => {
-  if (node.kind === 'pane') {
-    const pane = panes[node.paneId];
-
-    return {
-      id: node.paneId,
-      type: 'terminal',
-      status: pane?.status ?? 'idle',
-    };
-  }
-
-  return {
-    id: node.id,
-    direction: node.direction,
-    children: [toLegacyLayoutTree(node.first, panes), toLegacyLayoutTree(node.second, panes)],
-  };
-};
 
 function ShortcutHint({ icon, label }: { icon: ReactNode; label: string }) {
   return (
@@ -140,8 +121,6 @@ function App() {
     );
   }
 
-  const layout = toLegacyLayoutTree(activeWorkspace.layoutTree, activeWorkspace.panes);
-
   return (
     <main className="flex h-screen overflow-hidden bg-[linear-gradient(180deg,#09090b_0%,#020617_100%)] text-zinc-200">
       <Sidebar workspace={activeWorkspace} />
@@ -179,7 +158,7 @@ function App() {
 
         <div className="flex-1 overflow-hidden p-2">
           <div className="h-full rounded-[24px] border border-zinc-900/80 bg-zinc-950/60 p-2 shadow-[inset_0_1px_0_rgba(255,255,255,0.03)]">
-            <LayoutRenderer node={layout} />
+            <LayoutRenderer workspaceId={activeWorkspace.id} node={activeWorkspace.layoutTree} />
           </div>
         </div>
       </section>

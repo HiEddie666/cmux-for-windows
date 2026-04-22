@@ -1,49 +1,78 @@
-import React from 'react';
-import { LayoutTree, SplitNode } from '../types';
+import { useAppStore } from '../store/appStore';
+import { BinaryLayoutNode } from '../types';
 import { PaneContainer } from './PaneContainer';
+import { ResizeHandle } from './ResizeHandle';
 
-interface Props {
-  node: LayoutTree;
+interface LayoutRendererProps {
+  workspaceId: string;
+  node: BinaryLayoutNode;
 }
 
-const isSplitNode = (node: LayoutTree): node is SplitNode => {
-  return 'direction' in node;
-};
+const clampPercent = (value: number) => `${Math.max(20, Math.min(80, value * 100))}%`;
 
-export const LayoutRenderer: React.FC<Props> = ({ node }) => {
-  if (isSplitNode(node)) {
-    const isHorizontal = node.direction === 'horizontal';
-    
+const renderPanePlaceholder = (workspaceId: string, paneId: string) => (
+  <div className="flex h-full flex-col bg-[radial-gradient(circle_at_top,rgba(56,189,248,0.08),transparent_30%),linear-gradient(180deg,rgba(10,10,10,0.92),rgba(4,4,5,1))] p-4 font-mono text-[11px] text-zinc-500">
+    <div className="flex items-center justify-between border-b border-zinc-800/80 pb-3 text-[10px] uppercase tracking-[0.18em] text-zinc-600">
+      <span>Terminal Host Pending</span>
+      <span>{paneId}</span>
+    </div>
+    <div className="flex flex-1 flex-col justify-center gap-2">
+      <p className="text-sm text-zinc-300">Pane ready for Task 5 terminal mount.</p>
+      <p>
+        <span className="text-zinc-600">workspace</span> {workspaceId}
+      </p>
+      <p>
+        <span className="text-zinc-600">pane</span> {paneId}
+      </p>
+      <p className="text-zinc-600">Shell chrome, focus, and split-resize wiring are live.</p>
+    </div>
+  </div>
+);
+
+export function LayoutRenderer({ workspaceId, node }: LayoutRendererProps) {
+  const updateSplitRatio = useAppStore((state) => state.updateSplitRatio);
+
+  if (node.kind === 'pane') {
     return (
-      <div className={`flex flex-1 w-full h-full ${isHorizontal ? 'flex-row' : 'flex-col'}`}>
-        {node.children.map((child, index) => (
-          <React.Fragment key={child.id}>
-            <div className="flex-1 min-h-0 min-w-0 relative">
-              <LayoutRenderer node={child} />
-            </div>
-            {index < node.children.length - 1 && (
-              <div 
-                className={`${isHorizontal ? 'w-[1px] h-full' : 'h-[1px] w-full'} bg-zinc-800 flex-shrink-0`} 
-              />
-            )}
-          </React.Fragment>
-        ))}
-      </div>
+      <PaneContainer workspaceId={workspaceId} paneId={node.paneId}>
+        {renderPanePlaceholder(workspaceId, node.paneId)}
+      </PaneContainer>
     );
   }
 
-  // It's a Pane
+  const isHorizontal = node.direction === 'horizontal';
+  const firstTrack = clampPercent(node.ratio);
+  const secondTrack = clampPercent(1 - node.ratio);
+
   return (
-    <PaneContainer pane={node}>
-      {node.type === 'terminal' ? (
-        <div className="w-full h-full flex items-center justify-center text-zinc-700 font-mono text-xs">
-          Terminal Placeholder: {node.id}
-        </div>
-      ) : (
-        <div className="w-full h-full flex items-center justify-center text-zinc-700 font-mono text-xs">
-          Browser Placeholder: {node.id}
-        </div>
-      )}
-    </PaneContainer>
+    <div
+      className={[
+        'grid h-full w-full min-h-0 min-w-0',
+        isHorizontal ? 'grid-cols-[minmax(0,1fr)_10px_minmax(0,1fr)]' : 'grid-rows-[minmax(0,1fr)_10px_minmax(0,1fr)]',
+      ].join(' ')}
+      style={
+        isHorizontal
+          ? {
+              gridTemplateColumns: `minmax(0, ${firstTrack}) 10px minmax(0, ${secondTrack})`,
+            }
+          : {
+              gridTemplateRows: `minmax(0, ${firstTrack}) 10px minmax(0, ${secondTrack})`,
+            }
+      }
+    >
+      <div className="min-h-0 min-w-0 overflow-hidden">
+        <LayoutRenderer workspaceId={workspaceId} node={node.first} />
+      </div>
+      <ResizeHandle
+        direction={node.direction}
+        ratio={node.ratio}
+        onRatioChange={(nextRatio) => {
+          updateSplitRatio(workspaceId, node.id, nextRatio);
+        }}
+      />
+      <div className="min-h-0 min-w-0 overflow-hidden">
+        <LayoutRenderer workspaceId={workspaceId} node={node.second} />
+      </div>
+    </div>
   );
-};
+}

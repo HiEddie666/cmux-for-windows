@@ -1,55 +1,108 @@
-import React from 'react';
-import { Pane } from '../types';
+import type { ChangeEvent, ReactNode } from 'react';
 import { useAppStore } from '../store/appStore';
+import { ShellType } from '../types';
 
-interface Props {
-  pane: Pane;
-  children: React.ReactNode;
+interface PaneContainerProps {
+  workspaceId: string;
+  paneId: string;
+  children: ReactNode;
 }
 
-export const PaneContainer: React.FC<Props> = ({ pane, children }) => {
-  const activeWorkspaceId = useAppStore((state) => state.activeWorkspaceId);
-  const activePaneId = useAppStore((state) => {
-    const workspace = state.workspaces.find((item) => item.id === state.activeWorkspaceId);
-    return workspace?.activePaneId ?? null;
-  });
+const SHELL_OPTIONS: Array<{ label: string; value: ShellType }> = [
+  { label: 'PowerShell', value: 'powershell' },
+  { label: 'CMD', value: 'cmd' },
+];
+
+const STATUS_TONE: Record<string, string> = {
+  idle: 'border-zinc-800 bg-zinc-900 text-zinc-400',
+  running: 'border-emerald-500/30 bg-emerald-500/10 text-emerald-200',
+  needs_input: 'border-sky-400/30 bg-sky-400/10 text-sky-100',
+};
+
+export function PaneContainer({ workspaceId, paneId, children }: PaneContainerProps) {
+  const workspace = useAppStore((state) => state.workspaces.find((item) => item.id === workspaceId) ?? null);
   const setActivePane = useAppStore((state) => state.setActivePane);
-  
-  const isActive = activePaneId === pane.id;
+  const setPaneShellType = useAppStore((state) => state.setPaneShellType);
+
+  const pane = workspace?.panes[paneId];
+
+  if (!workspace || !pane) {
+    return null;
+  }
+
+  const isActive = workspace.activePaneId === paneId;
   const isNeedsInput = pane.status === 'needs_input';
-  
-  const borderClass = isNeedsInput
-    ? 'ring-2 ring-blue-500 shadow-[0_0_15px_rgba(59,130,246,0.5)] animate-pulse z-10'
+  const frameClass = isNeedsInput
+    ? 'border-sky-400/70 shadow-[0_0_0_1px_rgba(56,189,248,0.18),0_0_28px_rgba(14,165,233,0.16)]'
     : isActive
-    ? 'border-zinc-500 z-10'
-    : 'border-zinc-800';
+    ? 'border-zinc-500/90 shadow-[0_0_0_1px_rgba(113,113,122,0.18)]'
+    : 'border-zinc-900/80';
+  const headerClass = isNeedsInput
+    ? 'bg-sky-500/10 text-sky-50'
+    : isActive
+    ? 'bg-zinc-900/90 text-zinc-100'
+    : 'bg-zinc-950/90 text-zinc-400';
+  const statusLabel = pane.status.replace('_', ' ');
+  const statusReason =
+    pane.statusReason ?? (pane.status === 'needs_input' ? 'Waiting for confirmation.' : 'Session placeholder ready.');
+
+  const handleShellTypeChange = (event: ChangeEvent<HTMLSelectElement>) => {
+    setPaneShellType(workspaceId, paneId, event.target.value as ShellType);
+  };
 
   return (
-    <div 
-      className={`w-full h-full flex flex-col border transition-all duration-300 relative ${borderClass}`}
-      onClick={() => {
-        if (activeWorkspaceId) {
-          setActivePane(activeWorkspaceId, pane.id);
-        }
-      }}
+    <section
+      data-pane-active={isActive}
+      data-pane-status={pane.status}
+      className={[
+        'flex h-full min-h-0 min-w-0 flex-col overflow-hidden rounded-[20px] border bg-black/70 transition-all duration-150',
+        frameClass,
+      ].join(' ')}
+      onClick={() => setActivePane(workspaceId, paneId)}
     >
-      {/* Title bar */}
-      <div className={`h-6 flex items-center px-2 text-[10px] font-medium uppercase tracking-wider select-none
-        ${isActive ? 'bg-zinc-800 text-zinc-200' : 'bg-zinc-900 text-zinc-500'}
-        border-b border-inherit transition-colors`}
+      <header
+        className={[
+          'flex items-center gap-3 border-b border-inherit px-3 py-2 transition-colors duration-150',
+          headerClass,
+        ].join(' ')}
       >
-        <span className="flex-1 truncate">
-          {pane.type} {pane.id}
+        <div className="min-w-0 flex-1">
+          <div className="truncate text-[11px] font-semibold uppercase tracking-[0.2em]">{pane.title}</div>
+          <div className="truncate text-[10px] uppercase tracking-[0.16em] text-zinc-500">{paneId}</div>
+        </div>
+
+        <label className="flex items-center gap-2 text-[10px] uppercase tracking-[0.18em] text-zinc-500">
+          <span>Shell</span>
+          <select
+            aria-label={`Shell for ${paneId}`}
+            value={pane.shellType}
+            onChange={handleShellTypeChange}
+            className="rounded-full border border-zinc-800 bg-zinc-950 px-3 py-1 text-[10px] font-semibold uppercase tracking-[0.18em] text-zinc-200 outline-none transition focus:border-sky-400/60"
+          >
+            {SHELL_OPTIONS.map((option) => (
+              <option key={option.value} value={option.value}>
+                {option.label}
+              </option>
+            ))}
+          </select>
+        </label>
+
+        <span
+          className={[
+            'rounded-full border px-2 py-1 text-[10px] font-semibold uppercase tracking-[0.18em]',
+            STATUS_TONE[pane.status],
+          ].join(' ')}
+        >
+          {statusLabel}
         </span>
-        {isNeedsInput && (
-          <span className="flex h-2 w-2 rounded-full bg-blue-500 animate-ping ml-2" />
-        )}
+      </header>
+
+      <div className="flex items-center gap-2 border-b border-zinc-900/80 bg-zinc-950/70 px-3 py-2 text-[10px] uppercase tracking-[0.16em] text-zinc-500">
+        <span className="rounded-full border border-zinc-800 px-2 py-1 text-zinc-300">{pane.shellType}</span>
+        <span className="truncate">{statusReason}</span>
       </div>
-      
-      {/* Content Area */}
-      <div className="flex-1 relative overflow-hidden bg-black">
-        {children}
-      </div>
-    </div>
+
+      <div className="min-h-0 flex-1 overflow-hidden">{children}</div>
+    </section>
   );
-};
+}
