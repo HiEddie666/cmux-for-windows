@@ -3,6 +3,7 @@ import * as eventApi from '@tauri-apps/api/event';
 import type { InvokeArgs } from '@tauri-apps/api/core';
 import type { UnlistenFn } from '@tauri-apps/api/event';
 import type { ShellType } from '../types';
+import type { ControlStateSyncPayload } from '../store/appStore';
 
 type InvokeFn = <T>(cmd: string, args?: InvokeArgs) => Promise<T>;
 type ListenFn = <T>(
@@ -40,6 +41,21 @@ export interface TerminalBridge {
     paneId: string,
     callback: (event: PaneExitEvent) => void,
   ) => Promise<TerminalBridgeSubscription>;
+}
+
+export async function syncControlState(
+  payload: ControlStateSyncPayload,
+  invokeImpl: InvokeFn = tauriInvoke,
+): Promise<void> {
+  if (!coreApi.isTauri() && invokeImpl === tauriInvoke) {
+    return;
+  }
+
+  try {
+    await invokeImpl('sync_control_state', { payload });
+  } catch (error) {
+    warnBridgeFailure('syncControlState', error);
+  }
 }
 
 const noopUnlisten: UnlistenFn = () => undefined;

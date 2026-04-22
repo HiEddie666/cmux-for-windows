@@ -1,5 +1,5 @@
-import { describe, expect, it } from 'vitest';
-import { createAppStore } from './appStore';
+import { describe, expect, it, vi } from 'vitest';
+import { createAppStore, subscribeControlStateSync } from './appStore';
 
 describe('appStore', () => {
   it('creates a workspace with default name and root path', () => {
@@ -34,5 +34,34 @@ describe('appStore', () => {
     const pane = store.getState().workspaces[0].panes[paneId];
     expect(pane.shellType).toBe('powershell');
     expect(pane.title).toBe('PowerShell');
+  });
+
+  it('syncs live control state when a workspace mutation adds a visible pane', () => {
+    const store = createAppStore();
+    const sync = vi.fn();
+    const unsubscribe = subscribeControlStateSync(store, sync);
+
+    sync.mockClear();
+    const workspace = store.getState().createWorkspace('C:/work/repo');
+
+    expect(sync).toHaveBeenCalledTimes(1);
+    expect(sync).toHaveBeenLastCalledWith({
+      activeWorkspaceId: workspace.id,
+      nextWorkspaceNumber: 2,
+      workspaces: [
+        expect.objectContaining({
+          id: workspace.id,
+          activePaneId: workspace.activePaneId,
+          panes: expect.objectContaining({
+            [workspace.activePaneId]: expect.objectContaining({
+              id: workspace.activePaneId,
+              workspaceId: workspace.id,
+            }),
+          }),
+        }),
+      ],
+    });
+
+    unsubscribe();
   });
 });

@@ -1,6 +1,7 @@
 use std::sync::{Arc, RwLock, RwLockReadGuard, RwLockWriteGuard};
 
 use axum::{
+    extract::rejection::JsonRejection,
     extract::{Path, State},
     http::StatusCode,
     response::{IntoResponse, Response},
@@ -13,6 +14,15 @@ use crate::{
     models::{PaneStatus, PersistedAppState},
     observers,
 };
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ControlStateSyncPayload {
+    pub workspaces: Vec<crate::models::PersistedWorkspace>,
+    #[serde(default)]
+    pub active_workspace_id: Option<String>,
+    pub next_workspace_number: usize,
+}
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
@@ -86,6 +96,7 @@ struct ErrorResponse {
 
 #[derive(Debug)]
 pub enum ControlApiError {
+    BadRequest(String),
     NotFound(String),
     Internal(String),
 }
@@ -93,7 +104,9 @@ pub enum ControlApiError {
 impl std::fmt::Display for ControlApiError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            Self::NotFound(message) | Self::Internal(message) => f.write_str(message),
+            Self::BadRequest(message) | Self::NotFound(message) | Self::Internal(message) => {
+                f.write_str(message)
+            }
         }
     }
 }
@@ -103,6 +116,7 @@ impl std::error::Error for ControlApiError {}
 impl IntoResponse for ControlApiError {
     fn into_response(self) -> Response {
         let status = match self {
+            Self::BadRequest(_) => StatusCode::BAD_REQUEST,
             Self::NotFound(_) => StatusCode::NOT_FOUND,
             Self::Internal(_) => StatusCode::INTERNAL_SERVER_ERROR,
         };
@@ -140,6 +154,20 @@ impl LocalControlState {
         let mut guard = self.write_state()?;
         *guard = state.clone();
         Ok(state)
+    }
+
+    pub fn sync_live_state(
+        &self,
+        payload: ControlStateSyncPayload,
+    ) -> Result<PersistedAppState, ControlApiError> {
+        let sidebar = self.read_state()?.sidebar.clone();
+
+        self.replace_state(PersistedAppState {
+            workspaces: payload.workspaces,
+            active_workspace_id: payload.active_workspace_id,
+            next_workspace_number: payload.next_workspace_number,
+            sidebar,
+        })
     }
 
     pub fn summary(&self) -> Result<StateSummary, ControlApiError> {
@@ -225,6 +253,12 @@ impl LocalControlState {
     }
 }
 
+impl From<JsonRejection> for ControlApiError {
+    fn from(value: JsonRejection) -> Self {
+        Self::BadRequest(format!("invalid JSON payload: {value}"))
+    }
+}
+
 fn find_workspace_index_for_pane(
     state: &PersistedAppState,
     pane_id: &str,
@@ -238,12 +272,9 @@ fn find_workspace_index_for_pane(
 
 pub fn router(state: LocalControlState) -> Router {
     Router::new()
-        .route("/api/panes/{pane_id}/status", post(set_pane_status))
-        .route("/api/panes/{pane_id}/focus", post(focus_pane))
-        .route(
-            "/api/workspaces/{workspace_id}/focus",
-            post(focus_workspace),
-        )
+        .route("/api/panes/:pane_id/status", post(set_pane_status))
+        .route("/api/panes/:pane_id/focus", post(focus_pane))
+        .route("/api/workspaces/:workspace_id/focus", post(focus_workspace))
         .route("/api/state/summary", get(state_summary))
         .with_state(state)
 }
@@ -251,8 +282,9 @@ pub fn router(state: LocalControlState) -> Router {
 async fn set_pane_status(
     State(state): State<LocalControlState>,
     Path(pane_id): Path<String>,
-    Json(payload): Json<PaneStatusPayload>,
+    payload: Result<Json<PaneStatusPayload>, JsonRejection>,
 ) -> Result<Json<PaneStatusResponse>, ControlApiError> {
+    let Json(payload) = payload.map_err(ControlApiError::from)?;
     Ok(Json(state.set_pane_status(&pane_id, payload)?))
 }
 
@@ -280,7 +312,15 @@ async fn state_summary(
 mod tests {
     use std::collections::BTreeMap;
 
-    use super::{LocalControlState, PaneStatusKind, PaneStatusPayload};
+    use axum::{
+        body::Body,
+        http::{Request, StatusCode},
+    };
+    use tower::ServiceExt;
+
+    use super::{
+        router, ControlStateSyncPayload, LocalControlState, PaneStatusKind, PaneStatusPayload,
+    };
     use crate::models::{
         PaneStatus, PersistedAppState, PersistedLayoutNode, PersistedPaneRecord,
         PersistedSidebarSnapshot, PersistedSidebarState, PersistedWorkspace, ShellType,
@@ -318,6 +358,44 @@ mod tests {
         assert_eq!(pane.status, PaneStatus::NeedsInput);
         assert_eq!(summary.status, PaneStatus::NeedsInput);
         assert_eq!(summary.reason.as_deref(), Some("check output"));
+    }
+
+    #[test]
+    fn syncs_live_state_for_new_workspace_and_pane() {
+        let state = LocalControlState::default();
+
+        state
+            .sync_live_state(ControlStateSyncPayload {
+                workspaces: sample_app_state().workspaces,
+                active_workspace_id: Some("workspace-1".to_string()),
+                next_workspace_number: 2,
+            })
+            .unwrap();
+
+        let response = state.focus_pane("pane-1").unwrap();
+
+        assert_eq!(response.workspace_id, "workspace-1");
+    }
+
+    #[tokio::test]
+    async fn rejects_invalid_status_payload_with_bad_request() {
+        let state = LocalControlState::default();
+        state.replace_state(sample_app_state()).unwrap();
+        let app = router(state);
+
+        let response = app
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/api/panes/pane-1/status")
+                    .header("content-type", "application/json")
+                    .body(Body::from(r#"{"status":"broken"}"#))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+
+        assert_eq!(response.status(), StatusCode::BAD_REQUEST);
     }
 
     fn sample_app_state() -> PersistedAppState {

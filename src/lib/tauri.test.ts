@@ -15,7 +15,7 @@ vi.mock('@tauri-apps/api/event', () => ({
   listen: (...args: unknown[]) => defaultListenMock(...args),
 }));
 
-import { createTerminalBridge } from './tauri';
+import { createTerminalBridge, syncControlState } from './tauri';
 
 describe('createTerminalBridge', () => {
   beforeEach(() => {
@@ -149,5 +149,27 @@ describe('createTerminalBridge', () => {
     await bridge.subscribePaneExit('pane-1', vi.fn());
 
     expect(listen).toHaveBeenCalledWith('pane-exit:pane-1', expect.any(Function));
+  });
+
+  it('syncs live control state through the dedicated backend command', async () => {
+    isTauriMock.mockReturnValue(true);
+    const invoke = vi.fn().mockResolvedValue(undefined);
+
+    await syncControlState(
+      {
+        activeWorkspaceId: 'workspace-1',
+        nextWorkspaceNumber: 2,
+        workspaces: [],
+      },
+      invoke as never,
+    );
+
+    expect(invoke).toHaveBeenCalledWith('sync_control_state', {
+      payload: {
+        activeWorkspaceId: 'workspace-1',
+        nextWorkspaceNumber: 2,
+        workspaces: [],
+      },
+    });
   });
 });

@@ -7,7 +7,7 @@ mod session;
 
 use commands::{
     close_pane_session, load_persisted_state, save_persisted_state, spawn_pane_session,
-    write_pane_input,
+    sync_control_state, write_pane_input,
 };
 use control_api::LocalControlState;
 use session::SessionManager;
@@ -23,7 +23,7 @@ pub fn run() {
         .plugin(tauri_plugin_opener::init())
         .setup({
             let control_state = control_state.clone();
-            move |app| {
+            move |app| -> Result<(), Box<dyn std::error::Error>> {
                 match persistence::load_state(app.handle()) {
                     Ok(state) => {
                         if let Err(error) = control_state.replace_state(state) {
@@ -36,16 +36,12 @@ pub fn run() {
                 }
 
                 let router = control_api::router(control_state.clone());
+                let std_listener = std::net::TcpListener::bind("127.0.0.1:41731")?;
+                std_listener.set_nonblocking(true)?;
+                let listener = tokio::net::TcpListener::from_std(std_listener)?;
                 tauri::async_runtime::spawn(async move {
-                    match tokio::net::TcpListener::bind("127.0.0.1:41731").await {
-                        Ok(listener) => {
-                            if let Err(error) = axum::serve(listener, router).await {
-                                eprintln!("local control API stopped: {error}");
-                            }
-                        }
-                        Err(error) => {
-                            eprintln!("failed to bind local control API: {error}");
-                        }
+                    if let Err(error) = axum::serve(listener, router).await {
+                        eprintln!("local control API stopped: {error}");
                     }
                 });
 
@@ -57,7 +53,8 @@ pub fn run() {
             write_pane_input,
             close_pane_session,
             load_persisted_state,
-            save_persisted_state
+            save_persisted_state,
+            sync_control_state
         ])
         .build(tauri::generate_context!())
         .expect("error while building tauri application");

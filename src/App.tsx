@@ -1,4 +1,4 @@
-import type { ReactNode } from 'react';
+import { useEffect, type ReactNode } from 'react';
 import { isTauri } from '@tauri-apps/api/core';
 import { open } from '@tauri-apps/plugin-dialog';
 import { ChevronRight, Command, FolderOpen, PanelBottomDashed, PanelRightDashed, Rows3, X } from 'lucide-react';
@@ -6,7 +6,8 @@ import { LayoutRenderer } from './components/LayoutRenderer';
 import { Sidebar } from './components/Sidebar';
 import { WorkspaceTabs } from './components/WorkspaceTabs';
 import { useKeyboardShortcuts } from './hooks/useKeyboardShortcuts';
-import { useAppStore } from './store/appStore';
+import { syncControlState } from './lib/tauri';
+import { subscribeControlStateSync, useAppStore } from './store/appStore';
 
 const BROWSER_PREVIEW_WORKSPACE = 'browser://preview-workspace';
 
@@ -32,6 +33,10 @@ function App() {
   const workspaceHasAttention = useAppStore((state) => state.workspaceHasAttention);
 
   const activeWorkspace = workspaces.find((workspace) => workspace.id === activeWorkspaceId) ?? null;
+
+  useEffect(() => {
+    return subscribeControlStateSync(useAppStore, (payload) => syncControlState(payload));
+  }, []);
 
   useKeyboardShortcuts({
     'Ctrl+Shift+_': () => {

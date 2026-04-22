@@ -91,6 +91,8 @@ pub struct PersistedSidebarSnapshot {
     pub active_ports: Vec<u16>,
     #[serde(default)]
     pub session_summaries: Vec<PersistedSessionSummary>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub observation_errors: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub last_observed_at: Option<String>,
 }

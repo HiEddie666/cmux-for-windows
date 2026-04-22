@@ -1,7 +1,7 @@
 use tauri::{AppHandle, State};
 
 use crate::{
-    control_api::LocalControlState,
+    control_api::{ControlStateSyncPayload, LocalControlState},
     models::{PersistedAppState, ShellType},
     observers, persistence,
     session::{SessionManager, SpawnedPaneSession},
@@ -65,6 +65,17 @@ pub fn save_persisted_state(
     persistence::save_state(&app, &state).map_err(|error| error.to_string())?;
     control_state
         .store_state(state)
+        .map(|_| ())
+        .map_err(|error| error.to_string())
+}
+
+#[tauri::command]
+pub fn sync_control_state(
+    control_state: State<'_, LocalControlState>,
+    payload: ControlStateSyncPayload,
+) -> Result<(), String> {
+    control_state
+        .sync_live_state(payload)
         .map(|_| ())
         .map_err(|error| error.to_string())
 }

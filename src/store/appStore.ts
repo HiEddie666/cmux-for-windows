@@ -1,5 +1,5 @@
 import { create, StateCreator } from 'zustand';
-import { createStore } from 'zustand/vanilla';
+import { createStore, StoreApi } from 'zustand/vanilla';
 import {
   closePaneNode,
   collectPaneIds,
@@ -37,6 +37,12 @@ export interface AppStoreState {
   workspaceHasAttention: (workspaceId: string) => boolean;
 }
 
+export interface ControlStateSyncPayload {
+  workspaces: WorkspaceState[];
+  activeWorkspaceId: string | null;
+  nextWorkspaceNumber: number;
+}
+
 const now = () => new Date().toISOString();
 
 const createId = (prefix: string) => `${prefix}-${crypto.randomUUID()}`;
@@ -70,6 +76,7 @@ const createAppStoreState: StateCreator<AppStoreState> = (set, get) => ({
         gitDirty: false,
         activePorts: [],
         sessionSummaries: [],
+        observationErrors: [],
       },
       createdAt,
       updatedAt: createdAt,
@@ -262,3 +269,23 @@ const createAppStoreState: StateCreator<AppStoreState> = (set, get) => ({
 export const createAppStore = () => createStore<AppStoreState>(createAppStoreState);
 
 export const useAppStore = create<AppStoreState>()(createAppStoreState);
+
+export function getControlStateSyncPayload(state: AppStoreState): ControlStateSyncPayload {
+  return {
+    workspaces: state.workspaces,
+    activeWorkspaceId: state.activeWorkspaceId,
+    nextWorkspaceNumber: state.nextWorkspaceNumber,
+  };
+}
+
+export function subscribeControlStateSync(
+  store: Pick<StoreApi<AppStoreState>, 'getState' | 'subscribe'>,
+  sync: (payload: ControlStateSyncPayload) => void | Promise<void>,
+) {
+  const pushSnapshot = () => sync(getControlStateSyncPayload(store.getState()));
+  void pushSnapshot();
+
+  return store.subscribe(() => {
+    void pushSnapshot();
+  });
+}

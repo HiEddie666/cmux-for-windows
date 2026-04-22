@@ -59,6 +59,7 @@ export interface SidebarSnapshot {
     status: PaneStatus;
     reason?: string;
   }>;
+  observationErrors?: string[];
   lastObservedAt?: string;
 }
 
