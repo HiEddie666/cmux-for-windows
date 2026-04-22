@@ -18,6 +18,15 @@ export interface AppStoreState {
   setActivePane: (workspaceId: string, paneId: string) => void;
   setPaneShellType: (workspaceId: string, paneId: string, shellType: ShellType) => void;
   setPaneStatus: (workspaceId: string, paneId: string, status: PaneStatus, reason?: string) => void;
+  setPaneRuntimeState: (
+    workspaceId: string,
+    paneId: string,
+    runtime: {
+      status?: PaneStatus;
+      statusReason?: string | null;
+      sessionId?: string | null;
+    },
+  ) => void;
   splitPane: (workspaceId: string, paneId: string, direction: 'horizontal' | 'vertical') => void;
   closePane: (workspaceId: string, paneId: string) => void;
   updateSplitRatio: (workspaceId: string, splitId: string, ratio: number) => void;
@@ -118,6 +127,30 @@ const createAppStoreState: StateCreator<AppStoreState> = (set, get) => ({
               updatedAt: now(),
             },
       ),
+    })),
+  setPaneRuntimeState: (workspaceId, paneId, runtime) =>
+    set((state) => ({
+      workspaces: state.workspaces.map((workspace) => {
+        if (workspace.id !== workspaceId || !workspace.panes[paneId]) {
+          return workspace;
+        }
+
+        const nextPane = {
+          ...workspace.panes[paneId],
+          ...('status' in runtime ? { status: runtime.status } : {}),
+          ...('statusReason' in runtime ? { statusReason: runtime.statusReason ?? undefined } : {}),
+          ...('sessionId' in runtime ? { sessionId: runtime.sessionId ?? undefined } : {}),
+        };
+
+        return {
+          ...workspace,
+          panes: {
+            ...workspace.panes,
+            [paneId]: nextPane,
+          },
+          updatedAt: now(),
+        };
+      }),
     })),
   splitPane: (workspaceId, paneId, direction) =>
     set((state) => ({

@@ -29,7 +29,35 @@ export function TerminalPane({ workspaceId, paneId }: TerminalPaneProps) {
   const shellType = useAppStore(
     (state) => state.workspaces.find((workspace) => workspace.id === workspaceId)?.panes[paneId]?.shellType ?? null,
   );
+  const setPaneRuntimeState = useAppStore((state) => state.setPaneRuntimeState);
   const canUseInteractiveTerminal = supportsInteractiveTerminal();
+  const updatePaneRuntimeState = (runtime: Parameters<typeof setPaneRuntimeState>[2]) => {
+    const currentPane = useAppStore
+      .getState()
+      .workspaces.find((workspace) => workspace.id === workspaceId)
+      ?.panes[paneId];
+
+    if (!currentPane) {
+      return;
+    }
+
+    if (currentPane.status === 'needs_input' && runtime.status !== 'needs_input') {
+      return;
+    }
+
+    setPaneRuntimeState(workspaceId, paneId, runtime);
+  };
+
+  useEffect(() => {
+    if (!shellType || canUseInteractiveTerminal) {
+      return;
+    }
+
+    updatePaneRuntimeState({
+      status: 'idle',
+      statusReason: 'Terminal preview is inactive in this environment.',
+    });
+  }, [canUseInteractiveTerminal, paneId, setPaneRuntimeState, shellType, workspaceId]);
 
   useEffect(() => {
     const container = containerRef.current;
@@ -103,20 +131,53 @@ export function TerminalPane({ workspaceId, paneId }: TerminalPaneProps) {
       });
 
       if (isDisposed) {
-        nextUnlisten();
+        nextUnlisten.unlisten();
         return;
       }
 
-      unlisten = nextUnlisten;
+      unlisten = nextUnlisten.unlisten;
 
       if (!isTauri()) {
+        updatePaneRuntimeState({
+          status: 'idle',
+          statusReason: 'Browser preview mode: terminal session bridge is inactive.',
+        });
         createPreviewMessage(workspaceId, paneId, shellType).forEach((line) => {
           terminal?.writeln(line);
         });
         return;
       }
 
-      await terminalBridge.spawnPaneSession(workspaceId, paneId, shellType);
+      if (nextUnlisten.kind !== 'subscribed') {
+        updatePaneRuntimeState({
+          status: 'idle',
+          statusReason: nextUnlisten.reason,
+        });
+        return;
+      }
+
+      updatePaneRuntimeState({
+        status: 'running',
+        statusReason: null,
+      });
+
+      const spawnResult = await terminalBridge.spawnPaneSession(workspaceId, paneId, shellType);
+      if (isDisposed) {
+        return;
+      }
+
+      if (spawnResult.kind === 'connected') {
+        updatePaneRuntimeState({
+          status: 'running',
+          statusReason: null,
+        });
+        return;
+      }
+
+      updatePaneRuntimeState({
+        status: 'idle',
+        statusReason: spawnResult.reason,
+      });
     };
 
     void initializeTerminal();
@@ -136,7 +197,7 @@ export function TerminalPane({ workspaceId, paneId }: TerminalPaneProps) {
 
       terminal?.dispose();
     };
-  }, [canUseInteractiveTerminal, workspaceId, paneId, shellType]);
+  }, [canUseInteractiveTerminal, paneId, setPaneRuntimeState, shellType, workspaceId]);
 
   if (!shellType) {
     return null;

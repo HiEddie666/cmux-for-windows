@@ -10,10 +10,24 @@ type ListenFn = <T>(
   handler: (event: { payload: T }) => void,
 ) => Promise<UnlistenFn>;
 
+export type TerminalBridgeSpawnResult =
+  | { kind: 'connected' }
+  | { kind: 'noop'; reason: string }
+  | { kind: 'unavailable'; reason: string };
+
+export type TerminalBridgeSubscription =
+  | { kind: 'subscribed'; unlisten: UnlistenFn }
+  | { kind: 'noop'; reason: string; unlisten: UnlistenFn }
+  | { kind: 'unavailable'; reason: string; unlisten: UnlistenFn };
+
 export interface TerminalBridge {
-  spawnPaneSession: (workspaceId: string, paneId: string, shellType: ShellType) => Promise<void>;
+  spawnPaneSession: (
+    workspaceId: string,
+    paneId: string,
+    shellType: ShellType,
+  ) => Promise<TerminalBridgeSpawnResult>;
   writePaneInput: (paneId: string, data: string) => Promise<void>;
-  subscribePaneOutput: (paneId: string, callback: (data: string) => void) => Promise<UnlistenFn>;
+  subscribePaneOutput: (paneId: string, callback: (data: string) => void) => Promise<TerminalBridgeSubscription>;
 }
 
 const noopUnlisten: UnlistenFn = () => undefined;
@@ -25,6 +39,9 @@ const tauriListen = ('listen' in eventApi ? (eventApi as { listen: ListenFn }).l
 
 const shouldUseNoopBridge = (invokeImpl: InvokeFn, listenImpl: ListenFn) =>
   !coreApi.isTauri() && invokeImpl === tauriInvoke && listenImpl === tauriListen;
+
+const BRIDGE_UNAVAILABLE_REASON = 'Terminal backend unavailable until Task 6 lands.';
+const BRIDGE_NOOP_REASON = 'Terminal bridge is inactive outside Tauri.';
 
 const warnBridgeFailure = (action: string, error: unknown) => {
   console.warn(`[terminalBridge] ${action} is unavailable.`, error);
@@ -46,7 +63,7 @@ export function createTerminalBridge(
   return {
     async spawnPaneSession(workspaceId, paneId, shellType) {
       if (isDisabled || shouldUseNoopBridge(invokeImpl, listenImpl)) {
-        return;
+        return { kind: 'noop', reason: BRIDGE_NOOP_REASON };
       }
 
       try {
@@ -55,8 +72,10 @@ export function createTerminalBridge(
           paneId,
           shellType,
         });
+        return { kind: 'connected' };
       } catch (error) {
         disableBridge('spawnPaneSession', error);
+        return { kind: 'unavailable', reason: BRIDGE_UNAVAILABLE_REASON };
       }
     },
     async writePaneInput(paneId, data) {
@@ -72,16 +91,17 @@ export function createTerminalBridge(
     },
     async subscribePaneOutput(paneId, callback) {
       if (isDisabled || shouldUseNoopBridge(invokeImpl, listenImpl)) {
-        return noopUnlisten;
+        return { kind: 'noop', reason: BRIDGE_NOOP_REASON, unlisten: noopUnlisten };
       }
 
       try {
-        return await listenImpl<string>(`pane-output:${paneId}`, (event) => {
+        const unlisten = await listenImpl<string>(`pane-output:${paneId}`, (event) => {
           callback(event.payload);
         });
+        return { kind: 'subscribed', unlisten };
       } catch (error) {
         disableBridge('subscribePaneOutput', error);
-        return noopUnlisten;
+        return { kind: 'unavailable', reason: BRIDGE_UNAVAILABLE_REASON, unlisten: noopUnlisten };
       }
     },
   };
