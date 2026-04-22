@@ -20,17 +20,18 @@ const STATUS_TONE: Record<string, string> = {
 };
 
 export function PaneContainer({ workspaceId, paneId, children }: PaneContainerProps) {
-  const workspace = useAppStore((state) => state.workspaces.find((item) => item.id === workspaceId) ?? null);
+  const pane = useAppStore((state) => state.workspaces.find((item) => item.id === workspaceId)?.panes[paneId] ?? null);
+  const activePaneId = useAppStore(
+    (state) => state.workspaces.find((item) => item.id === workspaceId)?.activePaneId ?? null,
+  );
   const setActivePane = useAppStore((state) => state.setActivePane);
   const setPaneShellType = useAppStore((state) => state.setPaneShellType);
 
-  const pane = workspace?.panes[paneId];
-
-  if (!workspace || !pane) {
+  if (!pane) {
     return null;
   }
 
-  const isActive = workspace.activePaneId === paneId;
+  const isActive = activePaneId === paneId;
   const isNeedsInput = pane.status === 'needs_input';
   const frameClass = isNeedsInput
     ? 'border-sky-400/70 shadow-[0_0_0_1px_rgba(56,189,248,0.18),0_0_28px_rgba(14,165,233,0.16)]'
