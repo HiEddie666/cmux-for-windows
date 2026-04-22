@@ -1,86 +1,176 @@
-import { useEffect } from 'react';
+import type { ReactNode } from 'react';
+import { open } from '@tauri-apps/plugin-dialog';
+import { ChevronRight, Command, FolderOpen, PanelBottomDashed, PanelRightDashed, Rows3, X } from 'lucide-react';
 import { LayoutRenderer } from './components/LayoutRenderer';
-import { LayoutGrid, Terminal, Globe, Settings, ChevronLeft, ChevronRight } from 'lucide-react';
-import { BinaryLayoutNode, LayoutTree } from './types';
+import { Sidebar } from './components/Sidebar';
+import { WorkspaceTabs } from './components/WorkspaceTabs';
+import { useKeyboardShortcuts } from './hooks/useKeyboardShortcuts';
 import { useAppStore } from './store/appStore';
+import { BinaryLayoutNode, LayoutTree, WorkspaceState } from './types';
 
-const toLegacyLayoutTree = (node: BinaryLayoutNode): LayoutTree => {
+const toLegacyLayoutTree = (node: BinaryLayoutNode, panes: WorkspaceState['panes']): LayoutTree => {
   if (node.kind === 'pane') {
+    const pane = panes[node.paneId];
+
     return {
       id: node.paneId,
       type: 'terminal',
-      status: 'idle',
+      status: pane?.status ?? 'idle',
     };
   }
 
   return {
     id: node.id,
     direction: node.direction,
-    children: [toLegacyLayoutTree(node.first), toLegacyLayoutTree(node.second)],
+    children: [toLegacyLayoutTree(node.first, panes), toLegacyLayoutTree(node.second, panes)],
   };
 };
+
+function ShortcutHint({ icon, label }: { icon: ReactNode; label: string }) {
+  return (
+    <div className="inline-flex items-center gap-2 rounded-full border border-zinc-800 bg-black/30 px-3 py-1.5 text-[11px] uppercase tracking-[0.16em] text-zinc-500">
+      {icon}
+      <span>{label}</span>
+    </div>
+  );
+}
 
 function App() {
   const workspaces = useAppStore((state) => state.workspaces);
   const activeWorkspaceId = useAppStore((state) => state.activeWorkspaceId);
   const createWorkspace = useAppStore((state) => state.createWorkspace);
-  const activeWorkspace =
-    workspaces.find((workspace) => workspace.id === activeWorkspaceId) ?? workspaces[0] ?? null;
+  const setActiveWorkspace = useAppStore((state) => state.setActiveWorkspace);
+  const splitPane = useAppStore((state) => state.splitPane);
+  const closePane = useAppStore((state) => state.closePane);
+  const focusNextPane = useAppStore((state) => state.focusNextPane);
+  const focusNextWorkspace = useAppStore((state) => state.focusNextWorkspace);
+  const focusPreviousWorkspace = useAppStore((state) => state.focusPreviousWorkspace);
+  const workspaceHasAttention = useAppStore((state) => state.workspaceHasAttention);
 
-  useEffect(() => {
-    if (!workspaces.length) {
-      createWorkspace('C:/workspace');
+  const activeWorkspace = workspaces.find((workspace) => workspace.id === activeWorkspaceId) ?? null;
+
+  useKeyboardShortcuts({
+    'Ctrl+Shift+_': () => {
+      if (activeWorkspace) {
+        splitPane(activeWorkspace.id, activeWorkspace.activePaneId, 'vertical');
+      }
+    },
+    'Ctrl+Shift+|': () => {
+      if (activeWorkspace) {
+        splitPane(activeWorkspace.id, activeWorkspace.activePaneId, 'horizontal');
+      }
+    },
+    'Ctrl+w': () => {
+      if (activeWorkspace && Object.keys(activeWorkspace.panes).length > 1) {
+        closePane(activeWorkspace.id, activeWorkspace.activePaneId);
+      }
+    },
+    'Ctrl+]': () => {
+      if (activeWorkspace) {
+        focusNextPane(activeWorkspace.id);
+      }
+    },
+    'Ctrl+Tab': () => {
+      if (workspaces.length > 1) {
+        focusNextWorkspace();
+      }
+    },
+    'Ctrl+Shift+Tab': () => {
+      if (workspaces.length > 1) {
+        focusPreviousWorkspace();
+      }
+    },
+  });
+
+  const handleCreateWorkspace = async () => {
+    const selected = await open({
+      directory: true,
+      multiple: false,
+      title: 'Select workspace folder',
+    });
+
+    if (typeof selected === 'string') {
+      createWorkspace(selected);
     }
-  }, [createWorkspace, workspaces.length]);
+  };
 
   if (!activeWorkspace) {
-    return null;
+    return (
+      <main className="flex min-h-screen items-center justify-center bg-[radial-gradient(circle_at_top,rgba(59,130,246,0.14),transparent_35%),linear-gradient(180deg,#09090b_0%,#020617_100%)] px-6 text-zinc-100">
+        <section className="w-full max-w-2xl rounded-[28px] border border-zinc-800/80 bg-zinc-950/80 p-8 shadow-[0_30px_120px_rgba(2,6,23,0.8)] backdrop-blur">
+          <div className="mb-10 inline-flex items-center gap-2 rounded-full border border-sky-500/20 bg-sky-500/10 px-3 py-1 text-[11px] font-medium uppercase tracking-[0.22em] text-sky-200">
+            <FolderOpen size={14} />
+            Workspace Shell
+          </div>
+          <h1 className="max-w-xl text-4xl font-semibold tracking-tight text-white">
+            Start with a folder and keep the shell keyboard-first from the first pane.
+          </h1>
+          <p className="mt-4 max-w-xl text-sm leading-6 text-zinc-400">
+            Create a workspace from a real directory, then use tab-level attention signals, sidebar summaries,
+            and split shortcuts to move without touching the mouse.
+          </p>
+          <div className="mt-8 flex flex-wrap gap-3">
+            <button
+              type="button"
+              onClick={() => void handleCreateWorkspace()}
+              className="inline-flex items-center gap-2 rounded-2xl bg-sky-400 px-5 py-3 text-sm font-semibold text-slate-950 transition hover:bg-sky-300"
+            >
+              <FolderOpen size={16} />
+              Create Workspace
+            </button>
+            <ShortcutHint icon={<PanelRightDashed size={14} />} label="Ctrl+Shift+|" />
+            <ShortcutHint icon={<PanelBottomDashed size={14} />} label="Ctrl+Shift+_" />
+            <ShortcutHint icon={<Rows3 size={14} />} label="Ctrl+]" />
+          </div>
+        </section>
+      </main>
+    );
   }
 
-  const layout = toLegacyLayoutTree(activeWorkspace.layoutTree);
+  const layout = toLegacyLayoutTree(activeWorkspace.layoutTree, activeWorkspace.panes);
 
   return (
-    <div className="w-screen h-screen flex flex-row bg-black text-zinc-400 font-sans selection:bg-blue-500/30">
-      {/* Mini Sidebar */}
-      <div className="w-12 border-r border-zinc-900 flex flex-col items-center py-4 gap-6 bg-zinc-950/50 flex-shrink-0">
-        <div className="p-2 bg-blue-600/10 rounded-lg text-blue-500">
-          <Terminal size={20} />
-        </div>
-        <div className="p-2 hover:bg-zinc-900 rounded-lg transition-colors cursor-pointer">
-          <LayoutGrid size={20} />
-        </div>
-        <div className="p-2 hover:bg-zinc-900 rounded-lg transition-colors cursor-pointer">
-          <Globe size={20} />
-        </div>
-        <div className="mt-auto p-2 hover:bg-zinc-900 rounded-lg transition-colors cursor-pointer">
-          <Settings size={20} />
-        </div>
-      </div>
+    <main className="flex h-screen overflow-hidden bg-[linear-gradient(180deg,#09090b_0%,#020617_100%)] text-zinc-200">
+      <Sidebar workspace={activeWorkspace} />
 
-      {/* Main Content Area */}
-      <div className="flex-1 flex flex-col min-w-0 h-full overflow-hidden">
-        {/* Breadcrumb / Top Bar */}
-        <div className="h-9 border-b border-zinc-900 flex items-center px-4 bg-zinc-950/30 gap-2 text-[11px] flex-shrink-0">
-          <ChevronLeft size={14} className="text-zinc-600" />
-          <ChevronRight size={14} className="text-zinc-600" />
-          <div className="h-4 w-[1px] bg-zinc-800 mx-1" />
-          <span className="opacity-60">cmux-windows</span>
-          <span className="text-zinc-600">/</span>
-          <span className="font-medium text-zinc-300">{activeWorkspace.name}</span>
-          <div className="ml-auto flex items-center gap-4">
-             <div className="flex items-center gap-1.5">
-               <div className="w-1.5 h-1.5 rounded-full bg-green-500" />
-               <span className="text-[10px] uppercase font-bold tracking-tighter">online</span>
-             </div>
+      <section className="flex min-w-0 flex-1 flex-col">
+        <header className="border-b border-zinc-900/80 bg-black/20 px-4 py-3">
+          <div className="flex items-center gap-3 text-[11px] uppercase tracking-[0.18em] text-zinc-500">
+            <span className="inline-flex items-center gap-2 rounded-full border border-zinc-800 bg-zinc-950/80 px-3 py-1.5 text-zinc-300">
+              <Command size={13} />
+              Cmux Windows
+            </span>
+            <ChevronRight size={12} />
+            <span>{activeWorkspace.name}</span>
+            <span className="ml-auto text-zinc-600">{activeWorkspace.rootPath}</span>
+          </div>
+        </header>
+
+        <WorkspaceTabs
+          workspaces={workspaces.map((workspace) => ({
+            id: workspace.id,
+            name: workspace.name,
+            active: workspace.id === activeWorkspaceId,
+            hasAttention: workspaceHasAttention(workspace.id),
+          }))}
+          onSelect={setActiveWorkspace}
+          onCreate={handleCreateWorkspace}
+        />
+
+        <div className="flex items-center gap-2 border-b border-zinc-900/80 bg-zinc-950/50 px-4 py-2 text-[11px] uppercase tracking-[0.16em] text-zinc-500">
+          <ShortcutHint icon={<PanelRightDashed size={12} />} label="Split V" />
+          <ShortcutHint icon={<PanelBottomDashed size={12} />} label="Split H" />
+          <ShortcutHint icon={<Rows3 size={12} />} label="Next Pane" />
+          <ShortcutHint icon={<X size={12} />} label="Close Pane" />
+        </div>
+
+        <div className="flex-1 overflow-hidden p-2">
+          <div className="h-full rounded-[24px] border border-zinc-900/80 bg-zinc-950/60 p-2 shadow-[inset_0_1px_0_rgba(255,255,255,0.03)]">
+            <LayoutRenderer node={layout} />
           </div>
         </div>
-
-        {/* Layout Engine */}
-        <div className="flex-1 p-1 bg-zinc-950 relative overflow-hidden">
-          <LayoutRenderer node={layout} />
-        </div>
-      </div>
-    </div>
+      </section>
+    </main>
   );
 }
 
