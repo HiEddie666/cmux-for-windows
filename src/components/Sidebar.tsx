@@ -31,8 +31,15 @@ function SidebarRow({ label, value, muted = false }: { label: string; value: Rea
 
 export function Sidebar({ workspace }: { workspace: WorkspaceState }) {
   const snapshot = workspace.sidebarSnapshot;
+  const observerError = snapshot.observationErrors?.[0];
   const gitStatus = !snapshot.lastObservedAt
     ? { branch: 'Not observed yet', state: 'Unknown', tone: 'text-zinc-500' }
+    : observerError
+    ? {
+        branch: snapshot.gitBranch ?? 'Observer degraded',
+        state: 'Observer degraded',
+        tone: 'text-amber-300',
+      }
     : !snapshot.gitBranch
     ? { branch: 'No repository', state: 'Not a repo', tone: 'text-zinc-500' }
     : snapshot.gitDirty
@@ -55,6 +62,7 @@ export function Sidebar({ workspace }: { workspace: WorkspaceState }) {
             <span className={gitStatus.tone}>{gitStatus.state}</span>
           }
         />
+        {observerError ? <p className="text-xs text-amber-200">{observerError}</p> : null}
       </SidebarSection>
 
       <SidebarSection icon={<PlugZap size={14} />} title="Ports">

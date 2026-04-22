@@ -1,5 +1,10 @@
 import { describe, expect, it, vi } from 'vitest';
-import { createAppStore, subscribeControlStateSync } from './appStore';
+import {
+  createAppStore,
+  startControlStateBridge,
+  subscribeControlStateSync,
+  type ControlStateSyncPayload,
+} from './appStore';
 
 describe('appStore', () => {
   it('creates a workspace with default name and root path', () => {
@@ -63,5 +68,159 @@ describe('appStore', () => {
     });
 
     unsubscribe();
+  });
+
+  it('hydrates persisted state before enabling live sync', async () => {
+    const store = createAppStore();
+    const syncControlState = vi.fn();
+    const subscribeToControlStateUpdates = vi.fn().mockResolvedValue(() => undefined);
+    let resolvePersistedState: ((value: ControlStateSyncPayload) => void) | undefined;
+    const loadPersistedState = vi.fn(
+      () =>
+        new Promise<ControlStateSyncPayload>((resolve) => {
+          resolvePersistedState = resolve;
+        }),
+    );
+
+    const start = startControlStateBridge(store, {
+      loadPersistedState,
+      syncControlState,
+      subscribeToControlStateUpdates,
+    });
+
+    expect(syncControlState).not.toHaveBeenCalled();
+
+    resolvePersistedState?.({
+      activeWorkspaceId: 'workspace-1',
+      nextWorkspaceNumber: 2,
+      workspaces: [
+        {
+          id: 'workspace-1',
+          name: 'Workspace 1',
+          rootPath: 'C:/repo',
+          layoutTree: { kind: 'pane', paneId: 'pane-1' },
+          panes: {
+            'pane-1': {
+              id: 'pane-1',
+              workspaceId: 'workspace-1',
+              shellType: 'powershell',
+              title: 'PowerShell',
+              status: 'idle',
+              createdAt: '2026-04-22T00:00:00.000Z',
+            },
+          },
+          activePaneId: 'pane-1',
+          sidebarSnapshot: {
+            rootPath: 'C:/repo',
+            gitDirty: false,
+            activePorts: [],
+            sessionSummaries: [],
+          },
+          createdAt: '2026-04-22T00:00:00.000Z',
+          updatedAt: '2026-04-22T00:00:00.000Z',
+        },
+      ],
+    });
+
+    const stop = await start;
+
+    expect(store.getState().workspaces).toHaveLength(1);
+    expect(store.getState().activeWorkspaceId).toBe('workspace-1');
+    expect(syncControlState).not.toHaveBeenCalled();
+
+    store.getState().setPaneStatus('workspace-1', 'pane-1', 'running');
+
+    expect(syncControlState).toHaveBeenCalledTimes(1);
+
+    stop();
+  });
+
+  it('applies remote control-state updates without echoing stale state back to the backend', async () => {
+    const store = createAppStore();
+    const syncControlState = vi.fn();
+    let remoteUpdateHandler: ((payload: ControlStateSyncPayload) => void) | undefined;
+    const stop = await startControlStateBridge(store, {
+      loadPersistedState: async () => ({
+        activeWorkspaceId: 'workspace-1',
+        nextWorkspaceNumber: 2,
+        workspaces: [
+          {
+            id: 'workspace-1',
+            name: 'Workspace 1',
+            rootPath: 'C:/repo',
+            layoutTree: { kind: 'pane', paneId: 'pane-1' },
+            panes: {
+              'pane-1': {
+                id: 'pane-1',
+                workspaceId: 'workspace-1',
+                shellType: 'powershell',
+                title: 'PowerShell',
+                status: 'idle',
+                createdAt: '2026-04-22T00:00:00.000Z',
+              },
+            },
+            activePaneId: 'pane-1',
+            sidebarSnapshot: {
+              rootPath: 'C:/repo',
+              gitDirty: false,
+              activePorts: [],
+              sessionSummaries: [],
+            },
+            createdAt: '2026-04-22T00:00:00.000Z',
+            updatedAt: '2026-04-22T00:00:00.000Z',
+          },
+        ],
+      }),
+      syncControlState,
+      subscribeToControlStateUpdates: async (handler) => {
+        remoteUpdateHandler = handler;
+        return () => undefined;
+      },
+    });
+
+    syncControlState.mockClear();
+    remoteUpdateHandler?.({
+      activeWorkspaceId: 'workspace-1',
+      nextWorkspaceNumber: 2,
+      workspaces: [
+        {
+          id: 'workspace-1',
+          name: 'Workspace 1',
+          rootPath: 'C:/repo',
+          layoutTree: { kind: 'pane', paneId: 'pane-1' },
+          panes: {
+            'pane-1': {
+              id: 'pane-1',
+              workspaceId: 'workspace-1',
+              shellType: 'powershell',
+              title: 'PowerShell',
+              status: 'needs_input',
+              statusReason: 'Approve pending command',
+              createdAt: '2026-04-22T00:00:00.000Z',
+            },
+          },
+          activePaneId: 'pane-1',
+          sidebarSnapshot: {
+            rootPath: 'C:/repo',
+            gitDirty: false,
+            activePorts: [],
+            sessionSummaries: [],
+            observationErrors: ['git HEAD is detached'],
+            lastObservedAt: '2026-04-22T00:00:01.000Z',
+          },
+          createdAt: '2026-04-22T00:00:00.000Z',
+          updatedAt: '2026-04-22T00:00:01.000Z',
+        },
+      ],
+    });
+
+    expect(store.getState().workspaces[0].panes['pane-1'].status).toBe('needs_input');
+    expect(syncControlState).not.toHaveBeenCalled();
+
+    store.getState().setActivePane('workspace-1', 'pane-1');
+
+    expect(syncControlState).toHaveBeenCalledTimes(1);
+
+    stop();
   });
 });

@@ -28,6 +28,8 @@ export type TerminalBridgeSubscription =
   | { kind: 'noop'; reason: string; unlisten: UnlistenFn }
   | { kind: 'unavailable'; reason: string; unlisten: UnlistenFn };
 
+const CONTROL_STATE_UPDATED_EVENT = 'control-state-updated';
+
 export interface TerminalBridge {
   spawnPaneSession: (
     workspaceId: string,
@@ -41,6 +43,51 @@ export interface TerminalBridge {
     paneId: string,
     callback: (event: PaneExitEvent) => void,
   ) => Promise<TerminalBridgeSubscription>;
+}
+
+export async function loadPersistedState(
+  invokeImpl: InvokeFn = tauriInvoke,
+): Promise<ControlStateSyncPayload | null> {
+  if (!coreApi.isTauri() && invokeImpl === tauriInvoke) {
+    return null;
+  }
+
+  try {
+    const state = await invokeImpl<{
+      activeWorkspaceId?: string | null;
+      nextWorkspaceNumber?: number;
+      workspaces?: ControlStateSyncPayload['workspaces'];
+    }>('load_persisted_state');
+
+    return state
+      ? {
+          activeWorkspaceId: state.activeWorkspaceId ?? null,
+          nextWorkspaceNumber: state.nextWorkspaceNumber ?? 1,
+          workspaces: state.workspaces ?? [],
+        }
+      : null;
+  } catch (error) {
+    warnBridgeFailure('loadPersistedState', error);
+    return null;
+  }
+}
+
+export async function subscribeToControlStateUpdates(
+  handler: (payload: ControlStateSyncPayload) => void,
+  listenImpl: ListenFn = tauriListen,
+): Promise<UnlistenFn> {
+  if (shouldUseNoopBridge(tauriInvoke, listenImpl)) {
+    return noopUnlisten;
+  }
+
+  try {
+    return await listenImpl<ControlStateSyncPayload>(CONTROL_STATE_UPDATED_EVENT, (event) => {
+      handler(event.payload);
+    });
+  } catch (error) {
+    warnBridgeFailure('subscribeToControlStateUpdates', error);
+    return noopUnlisten;
+  }
 }
 
 export async function syncControlState(

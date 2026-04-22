@@ -68,16 +68,23 @@ fn observe_git(root_path: &str) -> Result<GitObservation, String> {
         }
     };
 
-    let branch = repository
-        .head()
-        .ok()
-        .and_then(|head| head.shorthand().map(str::to_string));
     let statuses = repository
         .statuses(None)
         .map_err(|error| format!("failed to inspect git status: {error}"))?;
+    let head = repository
+        .head()
+        .map_err(|error| format!("git HEAD unavailable: {error}"))?;
+    if !head.is_branch() {
+        return Err("git HEAD is detached".to_string());
+    }
+
+    let branch = head
+        .shorthand()
+        .map(str::to_string)
+        .ok_or_else(|| "git HEAD branch name unavailable".to_string())?;
 
     Ok(GitObservation {
-        branch,
+        branch: Some(branch),
         dirty: !statuses.is_empty(),
     })
 }

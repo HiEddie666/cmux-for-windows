@@ -9,13 +9,16 @@ use axum::{
     Json, Router,
 };
 use serde::{Deserialize, Serialize};
+use tauri::{AppHandle, Emitter};
 
 use crate::{
     models::{PaneStatus, PersistedAppState},
     observers,
 };
 
-#[derive(Debug, Clone, Deserialize)]
+pub const CONTROL_STATE_UPDATED_EVENT: &str = "control-state-updated";
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ControlStateSyncPayload {
     pub workspaces: Vec<crate::models::PersistedWorkspace>,
@@ -134,7 +137,6 @@ pub struct LocalControlState {
 }
 
 impl LocalControlState {
-    #[cfg(test)]
     pub fn current_state(&self) -> Result<PersistedAppState, ControlApiError> {
         Ok(self.read_state()?.clone())
     }
@@ -167,6 +169,15 @@ impl LocalControlState {
             active_workspace_id: payload.active_workspace_id,
             next_workspace_number: payload.next_workspace_number,
             sidebar,
+        })
+    }
+
+    pub fn sync_live_payload(&self) -> Result<ControlStateSyncPayload, ControlApiError> {
+        let state = self.read_state()?;
+        Ok(ControlStateSyncPayload {
+            workspaces: state.workspaces.clone(),
+            active_workspace_id: state.active_workspace_id.clone(),
+            next_workspace_number: state.next_workspace_number,
         })
     }
 
@@ -253,6 +264,12 @@ impl LocalControlState {
     }
 }
 
+#[derive(Clone)]
+pub struct ControlApiRouterState {
+    pub app_handle: Option<AppHandle>,
+    pub control_state: LocalControlState,
+}
+
 impl From<JsonRejection> for ControlApiError {
     fn from(value: JsonRejection) -> Self {
         Self::BadRequest(format!("invalid JSON payload: {value}"))
@@ -270,42 +287,64 @@ fn find_workspace_index_for_pane(
         .ok_or_else(|| ControlApiError::NotFound(format!("pane `{pane_id}` not found")))
 }
 
-pub fn router(state: LocalControlState) -> Router {
+pub fn router(app_handle: AppHandle, control_state: LocalControlState) -> Router {
     Router::new()
         .route("/api/panes/:pane_id/status", post(set_pane_status))
         .route("/api/panes/:pane_id/focus", post(focus_pane))
         .route("/api/workspaces/:workspace_id/focus", post(focus_workspace))
         .route("/api/state/summary", get(state_summary))
-        .with_state(state)
+        .with_state(ControlApiRouterState {
+            app_handle: Some(app_handle),
+            control_state,
+        })
 }
 
 async fn set_pane_status(
-    State(state): State<LocalControlState>,
+    State(state): State<ControlApiRouterState>,
     Path(pane_id): Path<String>,
     payload: Result<Json<PaneStatusPayload>, JsonRejection>,
 ) -> Result<Json<PaneStatusResponse>, ControlApiError> {
     let Json(payload) = payload.map_err(ControlApiError::from)?;
-    Ok(Json(state.set_pane_status(&pane_id, payload)?))
+    let response = state.control_state.set_pane_status(&pane_id, payload)?;
+    emit_control_state_update(&state)?;
+    Ok(Json(response))
 }
 
 async fn focus_pane(
-    State(state): State<LocalControlState>,
+    State(state): State<ControlApiRouterState>,
     Path(pane_id): Path<String>,
 ) -> Result<Json<PaneFocusResponse>, ControlApiError> {
-    Ok(Json(state.focus_pane(&pane_id)?))
+    let response = state.control_state.focus_pane(&pane_id)?;
+    emit_control_state_update(&state)?;
+    Ok(Json(response))
 }
 
 async fn focus_workspace(
-    State(state): State<LocalControlState>,
+    State(state): State<ControlApiRouterState>,
     Path(workspace_id): Path<String>,
 ) -> Result<Json<WorkspaceFocusResponse>, ControlApiError> {
-    Ok(Json(state.focus_workspace(&workspace_id)?))
+    let response = state.control_state.focus_workspace(&workspace_id)?;
+    emit_control_state_update(&state)?;
+    Ok(Json(response))
 }
 
 async fn state_summary(
-    State(state): State<LocalControlState>,
+    State(state): State<ControlApiRouterState>,
 ) -> Result<Json<StateSummary>, ControlApiError> {
-    Ok(Json(state.summary()?))
+    Ok(Json(state.control_state.summary()?))
+}
+
+fn emit_control_state_update(state: &ControlApiRouterState) -> Result<(), ControlApiError> {
+    let payload = state.control_state.sync_live_payload()?;
+    if let Some(app_handle) = &state.app_handle {
+        app_handle
+            .emit(CONTROL_STATE_UPDATED_EVENT, payload)
+            .map_err(|error| {
+                ControlApiError::Internal(format!("failed to emit control-state update: {error}"))
+            })?;
+    }
+
+    Ok(())
 }
 
 #[cfg(test)]
@@ -318,9 +357,7 @@ mod tests {
     };
     use tower::ServiceExt;
 
-    use super::{
-        router, ControlStateSyncPayload, LocalControlState, PaneStatusKind, PaneStatusPayload,
-    };
+    use super::{ControlStateSyncPayload, LocalControlState, PaneStatusKind, PaneStatusPayload};
     use crate::models::{
         PaneStatus, PersistedAppState, PersistedLayoutNode, PersistedPaneRecord,
         PersistedSidebarSnapshot, PersistedSidebarState, PersistedWorkspace, ShellType,
@@ -381,7 +418,15 @@ mod tests {
     async fn rejects_invalid_status_payload_with_bad_request() {
         let state = LocalControlState::default();
         state.replace_state(sample_app_state()).unwrap();
-        let app = router(state);
+        let app = axum::Router::new()
+            .route(
+                "/api/panes/:pane_id/status",
+                axum::routing::post(super::set_pane_status),
+            )
+            .with_state(super::ControlApiRouterState {
+                app_handle: None,
+                control_state: state,
+            });
 
         let response = app
             .oneshot(

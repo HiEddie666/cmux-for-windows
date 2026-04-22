@@ -43,16 +43,11 @@ pub fn close_pane_session(
 
 #[tauri::command]
 pub fn load_persisted_state(
-    app: AppHandle,
     control_state: State<'_, LocalControlState>,
 ) -> Result<PersistedAppState, String> {
-    let mut state = persistence::load_state(&app).map_err(|error| error.to_string())?;
-    observers::refresh_sidebar_snapshots(&mut state);
     control_state
-        .store_state(state.clone())
-        .map_err(|error| error.to_string())?;
-
-    Ok(state)
+        .current_state()
+        .map_err(|error| error.to_string())
 }
 
 #[tauri::command]

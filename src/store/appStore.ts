@@ -13,6 +13,7 @@ export interface AppStoreState {
   workspaces: WorkspaceState[];
   activeWorkspaceId: string | null;
   nextWorkspaceNumber: number;
+  hydrateControlState: (payload: ControlStateSyncPayload) => void;
   createWorkspace: (rootPath: string) => WorkspaceState;
   setActiveWorkspace: (workspaceId: string) => void;
   setActivePane: (workspaceId: string, paneId: string) => void;
@@ -51,6 +52,12 @@ const createAppStoreState: StateCreator<AppStoreState> = (set, get) => ({
   workspaces: [],
   activeWorkspaceId: null,
   nextWorkspaceNumber: 1,
+  hydrateControlState: (payload) =>
+    set({
+      workspaces: payload.workspaces,
+      activeWorkspaceId: payload.activeWorkspaceId,
+      nextWorkspaceNumber: payload.nextWorkspaceNumber,
+    }),
   createWorkspace: (rootPath) => {
     const createdAt = now();
     const paneId = createId('pane');
@@ -288,4 +295,41 @@ export function subscribeControlStateSync(
   return store.subscribe(() => {
     void pushSnapshot();
   });
+}
+
+interface ControlStateBridge {
+  loadPersistedState: () => Promise<ControlStateSyncPayload | null>;
+  syncControlState: (payload: ControlStateSyncPayload) => void | Promise<void>;
+  subscribeToControlStateUpdates: (
+    handler: (payload: ControlStateSyncPayload) => void,
+  ) => Promise<() => void>;
+}
+
+export async function startControlStateBridge(
+  store: Pick<StoreApi<AppStoreState>, 'getState' | 'subscribe'>,
+  bridge: ControlStateBridge,
+) {
+  const persistedState = await bridge.loadPersistedState();
+  if (persistedState) {
+    store.getState().hydrateControlState(persistedState);
+  }
+
+  let applyingRemoteUpdate = false;
+  const stopListening = await bridge.subscribeToControlStateUpdates((payload) => {
+    applyingRemoteUpdate = true;
+    store.getState().hydrateControlState(payload);
+    applyingRemoteUpdate = false;
+  });
+  const stopSyncing = store.subscribe((state) => {
+    if (applyingRemoteUpdate) {
+      return;
+    }
+
+    void bridge.syncControlState(getControlStateSyncPayload(state));
+  });
+
+  return () => {
+    stopListening();
+    stopSyncing();
+  };
 }

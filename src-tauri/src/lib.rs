@@ -35,7 +35,7 @@ pub fn run() {
                     }
                 }
 
-                let router = control_api::router(control_state.clone());
+                let router = control_api::router(app.handle().clone(), control_state.clone());
                 let std_listener = std::net::TcpListener::bind("127.0.0.1:41731")?;
                 std_listener.set_nonblocking(true)?;
                 let listener = tokio::net::TcpListener::from_std(std_listener)?;

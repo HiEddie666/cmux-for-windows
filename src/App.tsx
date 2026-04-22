@@ -6,8 +6,8 @@ import { LayoutRenderer } from './components/LayoutRenderer';
 import { Sidebar } from './components/Sidebar';
 import { WorkspaceTabs } from './components/WorkspaceTabs';
 import { useKeyboardShortcuts } from './hooks/useKeyboardShortcuts';
-import { syncControlState } from './lib/tauri';
-import { subscribeControlStateSync, useAppStore } from './store/appStore';
+import { loadPersistedState, subscribeToControlStateUpdates, syncControlState } from './lib/tauri';
+import { startControlStateBridge, useAppStore } from './store/appStore';
 
 const BROWSER_PREVIEW_WORKSPACE = 'browser://preview-workspace';
 
@@ -35,7 +35,26 @@ function App() {
   const activeWorkspace = workspaces.find((workspace) => workspace.id === activeWorkspaceId) ?? null;
 
   useEffect(() => {
-    return subscribeControlStateSync(useAppStore, (payload) => syncControlState(payload));
+    let stop: () => void = () => undefined;
+    let disposed = false;
+
+    void startControlStateBridge(useAppStore, {
+      loadPersistedState,
+      syncControlState,
+      subscribeToControlStateUpdates,
+    }).then((cleanup) => {
+      if (disposed) {
+        cleanup();
+        return;
+      }
+
+      stop = cleanup;
+    });
+
+    return () => {
+      disposed = true;
+      stop();
+    };
   }, []);
 
   useKeyboardShortcuts({

@@ -53,4 +53,23 @@ describe('Sidebar git summary', () => {
     expect(screen.queryByText('Unknown')).not.toBeInTheDocument();
     expect(screen.queryByText('Clean')).not.toBeInTheDocument();
   });
+
+  it('shows a degraded git state instead of not-a-repo when observer errors are present', () => {
+    render(
+      <Sidebar
+        workspace={createWorkspace({
+          rootPath: 'C:/repo',
+          gitDirty: false,
+          activePorts: [],
+          sessionSummaries: [],
+          observationErrors: ['git HEAD is detached'],
+          lastObservedAt: '2026-04-22T00:00:00.000Z',
+        })}
+      />,
+    );
+
+    expect(screen.getAllByText('Observer degraded')).toHaveLength(2);
+    expect(screen.getByText('git HEAD is detached')).toBeInTheDocument();
+    expect(screen.queryByText('Not a repo')).not.toBeInTheDocument();
+  });
 });

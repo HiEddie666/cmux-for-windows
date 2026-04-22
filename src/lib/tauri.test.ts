@@ -15,7 +15,12 @@ vi.mock('@tauri-apps/api/event', () => ({
   listen: (...args: unknown[]) => defaultListenMock(...args),
 }));
 
-import { createTerminalBridge, syncControlState } from './tauri';
+import {
+  createTerminalBridge,
+  loadPersistedState,
+  subscribeToControlStateUpdates,
+  syncControlState,
+} from './tauri';
 
 describe('createTerminalBridge', () => {
   beforeEach(() => {
@@ -171,5 +176,32 @@ describe('createTerminalBridge', () => {
         workspaces: [],
       },
     });
+  });
+
+  it('loads persisted state for frontend hydration', async () => {
+    isTauriMock.mockReturnValue(true);
+    const invoke = vi.fn().mockResolvedValue({
+      activeWorkspaceId: 'workspace-1',
+      nextWorkspaceNumber: 2,
+      workspaces: [],
+    });
+
+    const state = await loadPersistedState(invoke as never);
+
+    expect(invoke).toHaveBeenCalledWith('load_persisted_state');
+    expect(state).toEqual({
+      activeWorkspaceId: 'workspace-1',
+      nextWorkspaceNumber: 2,
+      workspaces: [],
+    });
+  });
+
+  it('subscribes to backend control-state update events', async () => {
+    isTauriMock.mockReturnValue(true);
+    const listen = vi.fn().mockResolvedValue(vi.fn());
+
+    await subscribeToControlStateUpdates(vi.fn(), listen as never);
+
+    expect(listen).toHaveBeenCalledWith('control-state-updated', expect.any(Function));
   });
 });
