@@ -13,6 +13,7 @@ const {
   terminalWritelnMock,
   terminalDataDisposeMock,
   fitMock,
+  onDataHandlerRef,
 } = vi.hoisted(() => ({
   isTauriMock: vi.fn(),
   terminalBridgeMock: {
@@ -27,6 +28,9 @@ const {
   terminalWritelnMock: vi.fn(),
   terminalDataDisposeMock: vi.fn(),
   fitMock: vi.fn(),
+  onDataHandlerRef: {
+    current: null as null | ((data: string) => void),
+  },
 }));
 
 vi.mock('@tauri-apps/api/core', () => ({
@@ -45,7 +49,8 @@ vi.mock('xterm', () => ({
     open() {
       terminalOpenMock();
     }
-    onData() {
+    onData(handler: (data: string) => void) {
+      onDataHandlerRef.current = handler;
       return { dispose: terminalDataDisposeMock };
     }
     write(data: string) {
@@ -84,6 +89,7 @@ describe('TerminalPane', () => {
     terminalWritelnMock.mockReset();
     terminalDataDisposeMock.mockReset();
     fitMock.mockReset();
+    onDataHandlerRef.current = null;
     terminalBridgeMock.subscribePaneOutput.mockResolvedValue({
       kind: 'subscribed',
       unlisten: () => undefined,
@@ -218,5 +224,50 @@ describe('TerminalPane', () => {
     expect(unlisten).toHaveBeenCalledTimes(1);
     expect(terminalDataDisposeMock).toHaveBeenCalledTimes(1);
     expect(terminalDisposeMock).toHaveBeenCalledTimes(1);
+  });
+
+  it('does not mark the pane running before spawn confirms a connection', async () => {
+    isTauriMock.mockReturnValue(true);
+    const spawnPromise = new Promise<never>(() => undefined);
+    terminalBridgeMock.spawnPaneSession.mockReturnValue(spawnPromise);
+
+    render(<TerminalPane workspaceId="workspace-1" paneId="pane-1" />);
+
+    await waitFor(() => {
+      expect(terminalLoadAddonMock).toHaveBeenCalledTimes(1);
+      expect(terminalBridgeMock.spawnPaneSession).toHaveBeenCalledTimes(1);
+    });
+
+    const paneBeforeConnect = useAppStore.getState().workspaces[0].panes['pane-1'];
+    expect(paneBeforeConnect.status).toBe('idle');
+    expect(paneBeforeConnect.statusReason).toBeUndefined();
+  });
+
+  it('detaches input forwarding when spawn is not interactive', async () => {
+    isTauriMock.mockReturnValue(true);
+    const unlisten = vi.fn();
+    terminalBridgeMock.subscribePaneOutput.mockResolvedValue({
+      kind: 'subscribed',
+      unlisten,
+    });
+    terminalBridgeMock.spawnPaneSession.mockResolvedValue({
+      kind: 'noop',
+      reason: 'Terminal bridge is inactive outside Tauri.',
+    });
+
+    render(<TerminalPane workspaceId="workspace-1" paneId="pane-1" />);
+
+    await waitFor(() => {
+      const pane = useAppStore.getState().workspaces[0].panes['pane-1'];
+      expect(pane.status).toBe('idle');
+      expect(pane.statusReason).toBe('Terminal bridge is inactive outside Tauri.');
+    });
+
+    expect(unlisten).toHaveBeenCalledTimes(1);
+    expect(terminalDataDisposeMock).toHaveBeenCalledTimes(1);
+
+    onDataHandlerRef.current?.('echo test');
+
+    expect(terminalBridgeMock.writePaneInput).not.toHaveBeenCalled();
   });
 });

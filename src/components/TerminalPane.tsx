@@ -62,6 +62,15 @@ export function TerminalPane({ workspaceId, paneId }: TerminalPaneProps) {
     let resizeObserver: ResizeObserver | null = null;
     let usesAnimationFrame = false;
     let fitScheduleId: number | null = null;
+    let canForwardInput = false;
+
+    const disableInteractivity = () => {
+      canForwardInput = false;
+      unlisten();
+      unlisten = () => {};
+      detachInput();
+      detachInput = () => {};
+    };
 
     const fitTerminal = () => {
       if (!terminal || !fitAddon || !container.isConnected || container.clientWidth === 0 || container.clientHeight === 0) {
@@ -110,6 +119,10 @@ export function TerminalPane({ workspaceId, paneId }: TerminalPaneProps) {
       window.addEventListener('resize', fitTerminal);
 
       const dataListener = terminal.onData((data) => {
+        if (!canForwardInput) {
+          return;
+        }
+
         void terminalBridge.writePaneInput(paneId, data);
       });
       detachInput = () => {
@@ -128,6 +141,7 @@ export function TerminalPane({ workspaceId, paneId }: TerminalPaneProps) {
       unlisten = nextUnlisten.unlisten;
 
       if (!isTauri()) {
+        disableInteractivity();
         if (getCurrentPane()?.status === 'idle') {
           setPaneRuntimeState(workspaceId, paneId, {
             status: 'idle',
@@ -142,6 +156,7 @@ export function TerminalPane({ workspaceId, paneId }: TerminalPaneProps) {
       }
 
       if (nextUnlisten.kind !== 'subscribed') {
+        disableInteractivity();
         setPaneRuntimeState(workspaceId, paneId, {
           status: 'idle',
           statusReason: nextUnlisten.reason,
@@ -149,17 +164,13 @@ export function TerminalPane({ workspaceId, paneId }: TerminalPaneProps) {
         return;
       }
 
-      setPaneRuntimeState(workspaceId, paneId, {
-        status: 'running',
-        statusReason: null,
-      });
-
       const spawnResult = await terminalBridge.spawnPaneSession(workspaceId, paneId, shellType);
       if (isDisposed) {
         return;
       }
 
       if (spawnResult.kind === 'connected') {
+        canForwardInput = true;
         setPaneRuntimeState(workspaceId, paneId, {
           status: 'running',
           statusReason: null,
@@ -167,6 +178,7 @@ export function TerminalPane({ workspaceId, paneId }: TerminalPaneProps) {
         return;
       }
 
+      disableInteractivity();
       setPaneRuntimeState(workspaceId, paneId, {
         status: 'idle',
         statusReason: spawnResult.reason,
