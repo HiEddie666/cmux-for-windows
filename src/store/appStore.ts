@@ -7,13 +7,16 @@ import {
   splitPaneNode,
   updateSplitRatio as updateLayoutSplitRatio,
 } from '../lib/layoutTree';
-import { PaneStatus, ShellType, WorkspaceState } from '../types';
+import { ControlApiState, PaneStatus, ShellType, WorkspaceState } from '../types';
 
 export interface AppStoreState {
   workspaces: WorkspaceState[];
   activeWorkspaceId: string | null;
   nextWorkspaceNumber: number;
+  controlStateRevision: number;
+  controlApi: ControlApiState;
   hydrateControlState: (payload: ControlStateSyncPayload) => void;
+  reconcileControlStateMeta: (payload: ControlStateSyncPayload) => void;
   createWorkspace: (rootPath: string) => WorkspaceState;
   setActiveWorkspace: (workspaceId: string) => void;
   setActivePane: (workspaceId: string, paneId: string) => void;
@@ -39,6 +42,8 @@ export interface AppStoreState {
 }
 
 export interface ControlStateSyncPayload {
+  revision: number;
+  controlApi: ControlApiState;
   workspaces: WorkspaceState[];
   activeWorkspaceId: string | null;
   nextWorkspaceNumber: number;
@@ -52,12 +57,24 @@ const createAppStoreState: StateCreator<AppStoreState> = (set, get) => ({
   workspaces: [],
   activeWorkspaceId: null,
   nextWorkspaceNumber: 1,
+  controlStateRevision: 0,
+  controlApi: {
+    status: 'degraded',
+    message: 'local control API has not started',
+  },
   hydrateControlState: (payload) =>
     set({
+      controlStateRevision: payload.revision,
+      controlApi: payload.controlApi,
       workspaces: payload.workspaces,
       activeWorkspaceId: payload.activeWorkspaceId,
       nextWorkspaceNumber: payload.nextWorkspaceNumber,
     }),
+  reconcileControlStateMeta: (payload) =>
+    set((state) => ({
+      controlStateRevision: Math.max(state.controlStateRevision, payload.revision),
+      controlApi: payload.controlApi,
+    })),
   createWorkspace: (rootPath) => {
     const createdAt = now();
     const paneId = createId('pane');
@@ -279,6 +296,8 @@ export const useAppStore = create<AppStoreState>()(createAppStoreState);
 
 export function getControlStateSyncPayload(state: AppStoreState): ControlStateSyncPayload {
   return {
+    revision: state.controlStateRevision,
+    controlApi: state.controlApi,
     workspaces: state.workspaces,
     activeWorkspaceId: state.activeWorkspaceId,
     nextWorkspaceNumber: state.nextWorkspaceNumber,
@@ -299,36 +318,83 @@ export function subscribeControlStateSync(
 
 interface ControlStateBridge {
   loadPersistedState: () => Promise<ControlStateSyncPayload | null>;
-  syncControlState: (payload: ControlStateSyncPayload) => void | Promise<void>;
+  syncControlState: (payload: ControlStateSyncPayload) => Promise<ControlStateSyncResult | null>;
   subscribeToControlStateUpdates: (
     handler: (payload: ControlStateSyncPayload) => void,
   ) => Promise<() => void>;
+}
+
+interface ControlStateSyncResult {
+  applied: boolean;
+  state: ControlStateSyncPayload;
 }
 
 export async function startControlStateBridge(
   store: Pick<StoreApi<AppStoreState>, 'getState' | 'subscribe'>,
   bridge: ControlStateBridge,
 ) {
-  const persistedState = await bridge.loadPersistedState();
-  if (persistedState) {
-    store.getState().hydrateControlState(persistedState);
-  }
-
   let applyingRemoteUpdate = false;
-  const stopListening = await bridge.subscribeToControlStateUpdates((payload) => {
+  let syncQueued = false;
+  let syncInFlight = false;
+  let stopped = false;
+  const applyRemotePayload = (payload: ControlStateSyncPayload) => {
     applyingRemoteUpdate = true;
     store.getState().hydrateControlState(payload);
     applyingRemoteUpdate = false;
+  };
+  const applySyncResult = (result: ControlStateSyncResult) => {
+    applyingRemoteUpdate = true;
+    if (result.applied) {
+      store.getState().reconcileControlStateMeta(result.state);
+    } else {
+      store.getState().hydrateControlState(result.state);
+    }
+    applyingRemoteUpdate = false;
+  };
+
+  const persistedState = await bridge.loadPersistedState();
+  if (persistedState) {
+    applyRemotePayload(persistedState);
+  }
+
+  const stopListening = await bridge.subscribeToControlStateUpdates((payload) => {
+    applyRemotePayload(payload);
   });
-  const stopSyncing = store.subscribe((state) => {
+
+  const latestPersistedState = await bridge.loadPersistedState();
+  if (latestPersistedState && latestPersistedState.revision > store.getState().controlStateRevision) {
+    applyRemotePayload(latestPersistedState);
+  }
+
+  const flushSync = async () => {
+    if (stopped || applyingRemoteUpdate || syncInFlight || !syncQueued) {
+      return;
+    }
+
+    syncQueued = false;
+    syncInFlight = true;
+    const result = await bridge.syncControlState(getControlStateSyncPayload(store.getState()));
+    if (result) {
+      applySyncResult(result);
+    }
+    syncInFlight = false;
+
+    if (syncQueued) {
+      void flushSync();
+    }
+  };
+
+  const stopSyncing = store.subscribe(() => {
     if (applyingRemoteUpdate) {
       return;
     }
 
-    void bridge.syncControlState(getControlStateSyncPayload(state));
+    syncQueued = true;
+    void flushSync();
   });
 
   return () => {
+    stopped = true;
     stopListening();
     stopSyncing();
   };

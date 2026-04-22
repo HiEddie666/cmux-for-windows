@@ -35,15 +35,42 @@ pub fn run() {
                     }
                 }
 
-                let router = control_api::router(app.handle().clone(), control_state.clone());
-                let std_listener = std::net::TcpListener::bind("127.0.0.1:41731")?;
-                std_listener.set_nonblocking(true)?;
-                let listener = tokio::net::TcpListener::from_std(std_listener)?;
-                tauri::async_runtime::spawn(async move {
-                    if let Err(error) = axum::serve(listener, router).await {
-                        eprintln!("local control API stopped: {error}");
-                    }
-                });
+                if let Some(std_listener) =
+                    control_api::bind_local_control_api_listener(&control_state, |address| {
+                        std::net::TcpListener::bind(address)
+                    })?
+                {
+                    std_listener.set_nonblocking(true)?;
+                    let listener = tokio::net::TcpListener::from_std(std_listener)?;
+                    let router = control_api::router(app.handle().clone(), control_state.clone());
+                    let app_handle = app.handle().clone();
+                    let control_state = control_state.clone();
+                    tauri::async_runtime::spawn(async move {
+                        if let Err(error) = axum::serve(listener, router).await {
+                            let message = format!("local control API stopped: {error}");
+                            eprintln!("{message}");
+                            if let Err(status_error) = control_state
+                                .set_control_api_state(control_api::ControlApiRuntimeState::degraded(message))
+                                .and_then(|_| {
+                                    control_api::emit_control_state_update_for(
+                                        &app_handle,
+                                        &control_state,
+                                    )
+                                })
+                            {
+                                eprintln!("failed to broadcast local control API degradation: {status_error}");
+                            }
+                        }
+                    });
+                } else {
+                    eprintln!("continuing without the local control API because loopback bind failed");
+                }
+
+                if let Err(error) =
+                    control_api::emit_control_state_update_for(&app.handle().clone(), &control_state)
+                {
+                    eprintln!("failed to emit initial control-state snapshot: {error}");
+                }
 
                 Ok(())
             }

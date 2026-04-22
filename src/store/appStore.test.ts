@@ -51,6 +51,11 @@ describe('appStore', () => {
 
     expect(sync).toHaveBeenCalledTimes(1);
     expect(sync).toHaveBeenLastCalledWith({
+      revision: 0,
+      controlApi: {
+        status: 'degraded',
+        message: 'local control API has not started',
+      },
       activeWorkspaceId: workspace.id,
       nextWorkspaceNumber: 2,
       workspaces: [
@@ -75,12 +80,10 @@ describe('appStore', () => {
     const syncControlState = vi.fn();
     const subscribeToControlStateUpdates = vi.fn().mockResolvedValue(() => undefined);
     let resolvePersistedState: ((value: ControlStateSyncPayload) => void) | undefined;
-    const loadPersistedState = vi.fn(
-      () =>
-        new Promise<ControlStateSyncPayload>((resolve) => {
-          resolvePersistedState = resolve;
-        }),
-    );
+    const persistedStatePromise = new Promise<ControlStateSyncPayload>((resolve) => {
+      resolvePersistedState = resolve;
+    });
+    const loadPersistedState = vi.fn(() => persistedStatePromise);
 
     const start = startControlStateBridge(store, {
       loadPersistedState,
@@ -91,6 +94,11 @@ describe('appStore', () => {
     expect(syncControlState).not.toHaveBeenCalled();
 
     resolvePersistedState?.({
+      revision: 1,
+      controlApi: {
+        status: 'available',
+        address: '127.0.0.1:41731',
+      },
       activeWorkspaceId: 'workspace-1',
       nextWorkspaceNumber: 2,
       workspaces: [
@@ -135,12 +143,84 @@ describe('appStore', () => {
     stop();
   });
 
+  it('reloads control state after subscribing so bootstrap-gap mutations are preserved', async () => {
+    const store = createAppStore();
+    const syncControlState = vi.fn();
+    const subscribeToControlStateUpdates = vi.fn().mockResolvedValue(() => undefined);
+    const loadPersistedState = vi
+      .fn()
+      .mockResolvedValueOnce({
+        revision: 1,
+        controlApi: {
+          status: 'available',
+          address: '127.0.0.1:41731',
+        },
+        activeWorkspaceId: null,
+        nextWorkspaceNumber: 1,
+        workspaces: [],
+      })
+      .mockResolvedValueOnce({
+        revision: 2,
+        controlApi: {
+          status: 'available',
+          address: '127.0.0.1:41731',
+        },
+        activeWorkspaceId: 'workspace-1',
+        nextWorkspaceNumber: 2,
+        workspaces: [
+          {
+            id: 'workspace-1',
+            name: 'Workspace 1',
+            rootPath: 'C:/repo',
+            layoutTree: { kind: 'pane', paneId: 'pane-1' },
+            panes: {
+              'pane-1': {
+                id: 'pane-1',
+                workspaceId: 'workspace-1',
+                shellType: 'powershell',
+                title: 'PowerShell',
+                status: 'idle',
+                createdAt: '2026-04-22T00:00:00.000Z',
+              },
+            },
+            activePaneId: 'pane-1',
+            sidebarSnapshot: {
+              rootPath: 'C:/repo',
+              gitDirty: false,
+              activePorts: [],
+              sessionSummaries: [],
+            },
+            createdAt: '2026-04-22T00:00:00.000Z',
+            updatedAt: '2026-04-22T00:00:00.000Z',
+          },
+        ],
+      });
+
+    const stop = await startControlStateBridge(store, {
+      loadPersistedState,
+      syncControlState,
+      subscribeToControlStateUpdates,
+    });
+
+    expect(loadPersistedState).toHaveBeenCalledTimes(2);
+    expect(store.getState().controlStateRevision).toBe(2);
+    expect(store.getState().workspaces).toHaveLength(1);
+    expect(syncControlState).not.toHaveBeenCalled();
+
+    stop();
+  });
+
   it('applies remote control-state updates without echoing stale state back to the backend', async () => {
     const store = createAppStore();
     const syncControlState = vi.fn();
     let remoteUpdateHandler: ((payload: ControlStateSyncPayload) => void) | undefined;
     const stop = await startControlStateBridge(store, {
       loadPersistedState: async () => ({
+        revision: 1,
+        controlApi: {
+          status: 'available',
+          address: '127.0.0.1:41731',
+        },
         activeWorkspaceId: 'workspace-1',
         nextWorkspaceNumber: 2,
         workspaces: [
@@ -180,6 +260,11 @@ describe('appStore', () => {
 
     syncControlState.mockClear();
     remoteUpdateHandler?.({
+      revision: 2,
+      controlApi: {
+        status: 'available',
+        address: '127.0.0.1:41731',
+      },
       activeWorkspaceId: 'workspace-1',
       nextWorkspaceNumber: 2,
       workspaces: [
@@ -220,6 +305,104 @@ describe('appStore', () => {
     store.getState().setActivePane('workspace-1', 'pane-1');
 
     expect(syncControlState).toHaveBeenCalledTimes(1);
+
+    stop();
+  });
+
+  it('reconciles stale sync responses with newer backend state', async () => {
+    const store = createAppStore();
+    const syncControlState = vi
+      .fn()
+      .mockResolvedValueOnce({
+        applied: false,
+        state: {
+          revision: 4,
+          controlApi: {
+            status: 'available',
+            address: '127.0.0.1:41731',
+          },
+          activeWorkspaceId: 'workspace-1',
+          nextWorkspaceNumber: 2,
+          workspaces: [
+            {
+              id: 'workspace-1',
+              name: 'Workspace 1',
+              rootPath: 'C:/repo',
+              layoutTree: { kind: 'pane', paneId: 'pane-1' },
+              panes: {
+                'pane-1': {
+                  id: 'pane-1',
+                  workspaceId: 'workspace-1',
+                  shellType: 'powershell',
+                  title: 'PowerShell',
+                  status: 'needs_input',
+                  statusReason: 'approval required',
+                  createdAt: '2026-04-22T00:00:00.000Z',
+                },
+              },
+              activePaneId: 'pane-1',
+              sidebarSnapshot: {
+                rootPath: 'C:/repo',
+                gitDirty: false,
+                activePorts: [],
+                sessionSummaries: [],
+              },
+              createdAt: '2026-04-22T00:00:00.000Z',
+              updatedAt: '2026-04-22T00:00:03.000Z',
+            },
+          ],
+        },
+      });
+
+    const stop = await startControlStateBridge(store, {
+      loadPersistedState: async () => ({
+        revision: 3,
+        controlApi: {
+          status: 'available',
+          address: '127.0.0.1:41731',
+        },
+        activeWorkspaceId: 'workspace-1',
+        nextWorkspaceNumber: 2,
+        workspaces: [
+          {
+            id: 'workspace-1',
+            name: 'Workspace 1',
+            rootPath: 'C:/repo',
+            layoutTree: { kind: 'pane', paneId: 'pane-1' },
+            panes: {
+              'pane-1': {
+                id: 'pane-1',
+                workspaceId: 'workspace-1',
+                shellType: 'powershell',
+                title: 'PowerShell',
+                status: 'idle',
+                createdAt: '2026-04-22T00:00:00.000Z',
+              },
+            },
+            activePaneId: 'pane-1',
+            sidebarSnapshot: {
+              rootPath: 'C:/repo',
+              gitDirty: false,
+              activePorts: [],
+              sessionSummaries: [],
+            },
+            createdAt: '2026-04-22T00:00:00.000Z',
+            updatedAt: '2026-04-22T00:00:00.000Z',
+          },
+        ],
+      }),
+      syncControlState,
+      subscribeToControlStateUpdates: async () => () => undefined,
+    });
+
+    syncControlState.mockClear();
+    store.getState().setPaneStatus('workspace-1', 'pane-1', 'running');
+    await vi.waitFor(() => {
+      expect(syncControlState).toHaveBeenCalledTimes(1);
+    });
+
+    expect(store.getState().controlStateRevision).toBe(4);
+    expect(store.getState().workspaces[0].panes['pane-1'].status).toBe('needs_input');
 
     stop();
   });

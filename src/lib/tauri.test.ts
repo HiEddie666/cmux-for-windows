@@ -162,6 +162,11 @@ describe('createTerminalBridge', () => {
 
     await syncControlState(
       {
+        revision: 3,
+        controlApi: {
+          status: 'available',
+          address: '127.0.0.1:41731',
+        },
         activeWorkspaceId: 'workspace-1',
         nextWorkspaceNumber: 2,
         workspaces: [],
@@ -171,6 +176,11 @@ describe('createTerminalBridge', () => {
 
     expect(invoke).toHaveBeenCalledWith('sync_control_state', {
       payload: {
+        revision: 3,
+        controlApi: {
+          status: 'available',
+          address: '127.0.0.1:41731',
+        },
         activeWorkspaceId: 'workspace-1',
         nextWorkspaceNumber: 2,
         workspaces: [],
@@ -181,6 +191,11 @@ describe('createTerminalBridge', () => {
   it('loads persisted state for frontend hydration', async () => {
     isTauriMock.mockReturnValue(true);
     const invoke = vi.fn().mockResolvedValue({
+      revision: 4,
+      controlApi: {
+        status: 'degraded',
+        message: 'port already in use',
+      },
       activeWorkspaceId: 'workspace-1',
       nextWorkspaceNumber: 2,
       workspaces: [],
@@ -190,6 +205,11 @@ describe('createTerminalBridge', () => {
 
     expect(invoke).toHaveBeenCalledWith('load_persisted_state');
     expect(state).toEqual({
+      revision: 4,
+      controlApi: {
+        status: 'degraded',
+        message: 'port already in use',
+      },
       activeWorkspaceId: 'workspace-1',
       nextWorkspaceNumber: 2,
       workspaces: [],

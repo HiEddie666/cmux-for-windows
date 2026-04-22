@@ -2,7 +2,7 @@ import * as coreApi from '@tauri-apps/api/core';
 import * as eventApi from '@tauri-apps/api/event';
 import type { InvokeArgs } from '@tauri-apps/api/core';
 import type { UnlistenFn } from '@tauri-apps/api/event';
-import type { ShellType } from '../types';
+import type { ControlApiState, ShellType } from '../types';
 import type { ControlStateSyncPayload } from '../store/appStore';
 
 type InvokeFn = <T>(cmd: string, args?: InvokeArgs) => Promise<T>;
@@ -30,6 +30,11 @@ export type TerminalBridgeSubscription =
 
 const CONTROL_STATE_UPDATED_EVENT = 'control-state-updated';
 
+interface ControlStateSyncResult {
+  applied: boolean;
+  state: ControlStateSyncPayload;
+}
+
 export interface TerminalBridge {
   spawnPaneSession: (
     workspaceId: string,
@@ -54,6 +59,8 @@ export async function loadPersistedState(
 
   try {
     const state = await invokeImpl<{
+      revision?: number;
+      controlApi?: ControlApiState;
       activeWorkspaceId?: string | null;
       nextWorkspaceNumber?: number;
       workspaces?: ControlStateSyncPayload['workspaces'];
@@ -61,6 +68,11 @@ export async function loadPersistedState(
 
     return state
       ? {
+          revision: state.revision ?? 0,
+          controlApi: state.controlApi ?? {
+            status: 'degraded',
+            message: 'local control API has not started',
+          },
           activeWorkspaceId: state.activeWorkspaceId ?? null,
           nextWorkspaceNumber: state.nextWorkspaceNumber ?? 1,
           workspaces: state.workspaces ?? [],
@@ -93,15 +105,16 @@ export async function subscribeToControlStateUpdates(
 export async function syncControlState(
   payload: ControlStateSyncPayload,
   invokeImpl: InvokeFn = tauriInvoke,
-): Promise<void> {
+): Promise<ControlStateSyncResult | null> {
   if (!coreApi.isTauri() && invokeImpl === tauriInvoke) {
-    return;
+    return null;
   }
 
   try {
-    await invokeImpl('sync_control_state', { payload });
+    return await invokeImpl<ControlStateSyncResult>('sync_control_state', { payload });
   } catch (error) {
     warnBridgeFailure('syncControlState', error);
+    return null;
   }
 }
 

@@ -1,6 +1,13 @@
 export type PaneType = 'terminal' | 'browser';
 export type PaneStatus = 'idle' | 'running' | 'needs_input';
 export type ShellType = 'powershell' | 'cmd';
+export type ControlApiStatus = 'available' | 'degraded';
+
+export interface ControlApiState {
+  status: ControlApiStatus;
+  address?: string;
+  message?: string;
+}
 
 export type BinarySplitDirection = 'horizontal' | 'vertical';
 

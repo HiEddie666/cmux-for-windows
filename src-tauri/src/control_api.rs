@@ -1,4 +1,7 @@
-use std::sync::{Arc, RwLock, RwLockReadGuard, RwLockWriteGuard};
+use std::{
+    net::TcpListener,
+    sync::{Arc, RwLock, RwLockReadGuard, RwLockWriteGuard},
+};
 
 use axum::{
     extract::rejection::JsonRejection,
@@ -17,14 +20,69 @@ use crate::{
 };
 
 pub const CONTROL_STATE_UPDATED_EVENT: &str = "control-state-updated";
+pub const CONTROL_API_ADDRESS: &str = "127.0.0.1:41731";
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum ControlApiStatus {
+    Available,
+    Degraded,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct ControlApiRuntimeState {
+    pub status: ControlApiStatus,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub address: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub message: Option<String>,
+}
+
+impl ControlApiRuntimeState {
+    pub fn available(address: impl Into<String>) -> Self {
+        Self {
+            status: ControlApiStatus::Available,
+            address: Some(address.into()),
+            message: None,
+        }
+    }
+
+    pub fn degraded(message: impl Into<String>) -> Self {
+        Self {
+            status: ControlApiStatus::Degraded,
+            address: Some(CONTROL_API_ADDRESS.to_string()),
+            message: Some(message.into()),
+        }
+    }
+}
+
+impl Default for ControlApiRuntimeState {
+    fn default() -> Self {
+        Self {
+            status: ControlApiStatus::Degraded,
+            address: None,
+            message: Some("local control API has not started".to_string()),
+        }
+    }
+}
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ControlStateSyncPayload {
+    pub revision: u64,
+    pub control_api: ControlApiRuntimeState,
     pub workspaces: Vec<crate::models::PersistedWorkspace>,
     #[serde(default)]
     pub active_workspace_id: Option<String>,
     pub next_workspace_number: usize,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ControlStateSyncResult {
+    pub applied: bool,
+    pub state: ControlStateSyncPayload,
 }
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
@@ -131,14 +189,32 @@ impl IntoResponse for ControlApiError {
     }
 }
 
+#[derive(Debug, Clone)]
+struct LocalControlRuntimeState {
+    persisted: PersistedAppState,
+    revision: u64,
+    control_api: ControlApiRuntimeState,
+}
+
+impl Default for LocalControlRuntimeState {
+    fn default() -> Self {
+        Self {
+            persisted: PersistedAppState::default(),
+            revision: 0,
+            control_api: ControlApiRuntimeState::default(),
+        }
+    }
+}
+
 #[derive(Clone, Default)]
 pub struct LocalControlState {
-    inner: Arc<RwLock<PersistedAppState>>,
+    inner: Arc<RwLock<LocalControlRuntimeState>>,
 }
 
 impl LocalControlState {
+    #[cfg(test)]
     pub fn current_state(&self) -> Result<PersistedAppState, ControlApiError> {
-        Ok(self.read_state()?.clone())
+        Ok(self.read_state()?.persisted.clone())
     }
 
     pub fn replace_state(
@@ -146,7 +222,10 @@ impl LocalControlState {
         mut state: PersistedAppState,
     ) -> Result<PersistedAppState, ControlApiError> {
         observers::refresh_sidebar_snapshots(&mut state);
-        self.store_state(state)
+        let mut guard = self.write_state()?;
+        guard.persisted = state.clone();
+        guard.revision += 1;
+        Ok(state)
     }
 
     pub fn store_state(
@@ -154,38 +233,50 @@ impl LocalControlState {
         state: PersistedAppState,
     ) -> Result<PersistedAppState, ControlApiError> {
         let mut guard = self.write_state()?;
-        *guard = state.clone();
+        guard.persisted = state.clone();
+        guard.revision += 1;
         Ok(state)
     }
 
     pub fn sync_live_state(
         &self,
         payload: ControlStateSyncPayload,
-    ) -> Result<PersistedAppState, ControlApiError> {
-        let sidebar = self.read_state()?.sidebar.clone();
+    ) -> Result<ControlStateSyncResult, ControlApiError> {
+        let mut guard = self.write_state()?;
+        if payload.revision != guard.revision {
+            return Ok(ControlStateSyncResult {
+                applied: false,
+                state: sync_payload_from_state(&guard),
+            });
+        }
 
-        self.replace_state(PersistedAppState {
+        let sidebar = guard.persisted.sidebar.clone();
+        let mut persisted = PersistedAppState {
             workspaces: payload.workspaces,
             active_workspace_id: payload.active_workspace_id,
             next_workspace_number: payload.next_workspace_number,
             sidebar,
+        };
+        observers::refresh_sidebar_snapshots(&mut persisted);
+        guard.persisted = persisted;
+        guard.revision += 1;
+
+        Ok(ControlStateSyncResult {
+            applied: true,
+            state: sync_payload_from_state(&guard),
         })
     }
 
     pub fn sync_live_payload(&self) -> Result<ControlStateSyncPayload, ControlApiError> {
         let state = self.read_state()?;
-        Ok(ControlStateSyncPayload {
-            workspaces: state.workspaces.clone(),
-            active_workspace_id: state.active_workspace_id.clone(),
-            next_workspace_number: state.next_workspace_number,
-        })
+        Ok(sync_payload_from_state(&state))
     }
 
     pub fn summary(&self) -> Result<StateSummary, ControlApiError> {
         let state = self.read_state()?;
         Ok(StateSummary {
-            active_workspace_id: state.active_workspace_id.clone(),
-            workspace_count: state.workspaces.len(),
+            active_workspace_id: state.persisted.active_workspace_id.clone(),
+            workspace_count: state.persisted.workspaces.len(),
         })
     }
 
@@ -195,6 +286,7 @@ impl LocalControlState {
     ) -> Result<WorkspaceFocusResponse, ControlApiError> {
         let mut state = self.write_state()?;
         let workspace_id = state
+            .persisted
             .workspaces
             .iter()
             .find(|workspace| workspace.id == workspace_id)
@@ -203,19 +295,21 @@ impl LocalControlState {
                 ControlApiError::NotFound(format!("workspace `{workspace_id}` not found"))
             })?;
 
-        state.active_workspace_id = Some(workspace_id.clone());
+        state.persisted.active_workspace_id = Some(workspace_id.clone());
+        state.revision += 1;
         Ok(WorkspaceFocusResponse { workspace_id })
     }
 
     pub fn focus_pane(&self, pane_id: &str) -> Result<PaneFocusResponse, ControlApiError> {
         let mut state = self.write_state()?;
-        let workspace_index = find_workspace_index_for_pane(&state, pane_id)?;
+        let workspace_index = find_workspace_index_for_pane(&state.persisted, pane_id)?;
         let workspace_id = {
-            let workspace = &mut state.workspaces[workspace_index];
+            let workspace = &mut state.persisted.workspaces[workspace_index];
             workspace.active_pane_id = pane_id.to_string();
             workspace.id.clone()
         };
-        state.active_workspace_id = Some(workspace_id.clone());
+        state.persisted.active_workspace_id = Some(workspace_id.clone());
+        state.revision += 1;
 
         Ok(PaneFocusResponse {
             pane_id: pane_id.to_string(),
@@ -229,9 +323,9 @@ impl LocalControlState {
         payload: PaneStatusPayload,
     ) -> Result<PaneStatusResponse, ControlApiError> {
         let mut state = self.write_state()?;
-        let workspace_index = find_workspace_index_for_pane(&state, pane_id)?;
+        let workspace_index = find_workspace_index_for_pane(&state.persisted, pane_id)?;
         let workspace_id = {
-            let workspace = &mut state.workspaces[workspace_index];
+            let workspace = &mut state.persisted.workspaces[workspace_index];
             let pane = workspace
                 .panes
                 .get_mut(pane_id)
@@ -242,6 +336,7 @@ impl LocalControlState {
             observers::refresh_workspace_snapshot(workspace);
             workspace.id.clone()
         };
+        state.revision += 1;
 
         Ok(PaneStatusResponse {
             pane_id: pane_id.to_string(),
@@ -251,16 +346,41 @@ impl LocalControlState {
         })
     }
 
-    fn read_state(&self) -> Result<RwLockReadGuard<'_, PersistedAppState>, ControlApiError> {
+    pub fn set_control_api_state(
+        &self,
+        next_state: ControlApiRuntimeState,
+    ) -> Result<ControlStateSyncPayload, ControlApiError> {
+        let mut state = self.write_state()?;
+        if state.control_api != next_state {
+            state.control_api = next_state;
+            state.revision += 1;
+        }
+
+        Ok(sync_payload_from_state(&state))
+    }
+
+    fn read_state(&self) -> Result<RwLockReadGuard<'_, LocalControlRuntimeState>, ControlApiError> {
         self.inner
             .read()
             .map_err(|_| ControlApiError::Internal("control state lock poisoned".to_string()))
     }
 
-    fn write_state(&self) -> Result<RwLockWriteGuard<'_, PersistedAppState>, ControlApiError> {
+    fn write_state(
+        &self,
+    ) -> Result<RwLockWriteGuard<'_, LocalControlRuntimeState>, ControlApiError> {
         self.inner
             .write()
             .map_err(|_| ControlApiError::Internal("control state lock poisoned".to_string()))
+    }
+}
+
+fn sync_payload_from_state(state: &LocalControlRuntimeState) -> ControlStateSyncPayload {
+    ControlStateSyncPayload {
+        revision: state.revision,
+        control_api: state.control_api.clone(),
+        workspaces: state.persisted.workspaces.clone(),
+        active_workspace_id: state.persisted.active_workspace_id.clone(),
+        next_workspace_number: state.persisted.next_workspace_number,
     }
 }
 
@@ -299,6 +419,27 @@ pub fn router(app_handle: AppHandle, control_state: LocalControlState) -> Router
         })
 }
 
+pub fn bind_local_control_api_listener(
+    control_state: &LocalControlState,
+    bind: impl FnOnce(&str) -> std::io::Result<TcpListener>,
+) -> Result<Option<TcpListener>, ControlApiError> {
+    match bind(CONTROL_API_ADDRESS) {
+        Ok(listener) => {
+            let _ = control_state
+                .set_control_api_state(ControlApiRuntimeState::available(CONTROL_API_ADDRESS))?;
+            Ok(Some(listener))
+        }
+        Err(error) => {
+            let message =
+                format!("failed to bind local control API on {CONTROL_API_ADDRESS}: {error}");
+            eprintln!("{message}");
+            let _ =
+                control_state.set_control_api_state(ControlApiRuntimeState::degraded(message))?;
+            Ok(None)
+        }
+    }
+}
+
 async fn set_pane_status(
     State(state): State<ControlApiRouterState>,
     Path(pane_id): Path<String>,
@@ -334,14 +475,23 @@ async fn state_summary(
     Ok(Json(state.control_state.summary()?))
 }
 
+pub fn emit_control_state_update_for(
+    app_handle: &AppHandle,
+    control_state: &LocalControlState,
+) -> Result<(), ControlApiError> {
+    app_handle
+        .emit(
+            CONTROL_STATE_UPDATED_EVENT,
+            control_state.sync_live_payload()?,
+        )
+        .map_err(|error| {
+            ControlApiError::Internal(format!("failed to emit control-state update: {error}"))
+        })
+}
+
 fn emit_control_state_update(state: &ControlApiRouterState) -> Result<(), ControlApiError> {
-    let payload = state.control_state.sync_live_payload()?;
     if let Some(app_handle) = &state.app_handle {
-        app_handle
-            .emit(CONTROL_STATE_UPDATED_EVENT, payload)
-            .map_err(|error| {
-                ControlApiError::Internal(format!("failed to emit control-state update: {error}"))
-            })?;
+        emit_control_state_update_for(app_handle, &state.control_state)?;
     }
 
     Ok(())
@@ -403,6 +553,8 @@ mod tests {
 
         state
             .sync_live_state(ControlStateSyncPayload {
+                revision: 0,
+                control_api: super::ControlApiRuntimeState::available(super::CONTROL_API_ADDRESS),
                 workspaces: sample_app_state().workspaces,
                 active_workspace_id: Some("workspace-1".to_string()),
                 next_workspace_number: 2,
@@ -412,6 +564,64 @@ mod tests {
         let response = state.focus_pane("pane-1").unwrap();
 
         assert_eq!(response.workspace_id, "workspace-1");
+    }
+
+    #[test]
+    fn rejects_stale_live_state_snapshots_after_api_mutation() {
+        let state = LocalControlState::default();
+        state.replace_state(sample_app_state()).unwrap();
+
+        let stale_snapshot = state.sync_live_payload().unwrap();
+        state
+            .set_pane_status(
+                "pane-1",
+                PaneStatusPayload {
+                    status: PaneStatusKind::NeedsInput,
+                    reason: Some("backend changed first".to_string()),
+                },
+            )
+            .unwrap();
+
+        let authoritative = state
+            .sync_live_state(ControlStateSyncPayload {
+                workspaces: sample_app_state().workspaces,
+                ..stale_snapshot
+            })
+            .unwrap();
+
+        assert!(!authoritative.applied);
+        assert!(authoritative.state.revision > stale_snapshot.revision);
+        assert_eq!(
+            state.current_state().unwrap().workspaces[0].panes["pane-1"].status,
+            PaneStatus::NeedsInput
+        );
+    }
+
+    #[test]
+    fn marks_control_api_as_degraded_when_bind_fails() {
+        let state = LocalControlState::default();
+
+        let listener = super::bind_local_control_api_listener(&state, |_| {
+            Err(std::io::Error::new(
+                std::io::ErrorKind::AddrInUse,
+                "port already in use",
+            ))
+        })
+        .unwrap();
+
+        assert!(listener.is_none());
+
+        let payload = state.sync_live_payload().unwrap();
+        assert_eq!(
+            payload.control_api.status,
+            super::ControlApiStatus::Degraded
+        );
+        assert!(payload
+            .control_api
+            .message
+            .as_deref()
+            .unwrap_or_default()
+            .contains("port already in use"));
     }
 
     #[tokio::test]

@@ -23,6 +23,7 @@ function ShortcutHint({ icon, label }: { icon: ReactNode; label: string }) {
 function App() {
   const workspaces = useAppStore((state) => state.workspaces);
   const activeWorkspaceId = useAppStore((state) => state.activeWorkspaceId);
+  const controlApi = useAppStore((state) => state.controlApi);
   const createWorkspace = useAppStore((state) => state.createWorkspace);
   const setActiveWorkspace = useAppStore((state) => state.setActiveWorkspace);
   const splitPane = useAppStore((state) => state.splitPane);
@@ -122,6 +123,12 @@ function App() {
             Create a workspace from a real directory, then use tab-level attention signals, sidebar summaries,
             and split shortcuts to move without touching the mouse.
           </p>
+          {controlApi.status === 'degraded' && (
+            <p className="mt-3 max-w-xl rounded-2xl border border-amber-500/20 bg-amber-500/10 px-4 py-3 text-sm leading-6 text-amber-100">
+              Local control API degraded.
+              {controlApi.message ? ` ${controlApi.message}` : ''}
+            </p>
+          )}
           {!isTauri() && (
             <p className="mt-3 max-w-xl text-sm leading-6 text-zinc-500">
               Browser preview mode uses a local mock workspace instead of the native folder picker.
@@ -156,6 +163,11 @@ function App() {
               <Command size={13} />
               Cmux Windows
             </span>
+            {controlApi.status === 'degraded' && (
+              <span className="inline-flex items-center gap-2 rounded-full border border-amber-500/20 bg-amber-500/10 px-3 py-1.5 text-amber-100">
+                Control API degraded
+              </span>
+            )}
             <ChevronRight size={12} />
             <span>{activeWorkspace.name}</span>
             <span className="ml-auto text-zinc-600">{activeWorkspace.rootPath}</span>
