@@ -7,6 +7,8 @@ import {
   splitPaneNode,
   updateSplitRatio as updateLayoutSplitRatio,
 } from '../lib/layoutTree';
+import * as tauriBridge from '../lib/tauri';
+import type { AttentionUpdateEvent, SidebarSnapshotEvent } from '../lib/tauri';
 import { ControlApiState, PaneStatus, ShellType, WorkspaceState } from '../types';
 
 export interface AppStoreState {
@@ -49,14 +51,34 @@ export interface ControlStateSyncPayload {
   nextWorkspaceNumber: number;
 }
 
+export interface PersistedFrontendState {
+  workspaces: WorkspaceState[];
+  activeWorkspaceId: string | null;
+  nextWorkspaceNumber: number;
+}
+
+interface AppStoreBootstrapOptions {
+  persistedState?: PersistedFrontendState;
+}
+
 const now = () => new Date().toISOString();
 
 const createId = (prefix: string) => `${prefix}-${crypto.randomUUID()}`;
 
-const createAppStoreState: StateCreator<AppStoreState> = (set, get) => ({
-  workspaces: [],
-  activeWorkspaceId: null,
-  nextWorkspaceNumber: 1,
+const getPersistedFrontendState = (
+  state: Pick<AppStoreState, 'workspaces' | 'activeWorkspaceId' | 'nextWorkspaceNumber'>,
+): PersistedFrontendState => ({
+  workspaces: state.workspaces,
+  activeWorkspaceId: state.activeWorkspaceId,
+  nextWorkspaceNumber: state.nextWorkspaceNumber,
+});
+
+const createAppStoreState =
+  (options?: AppStoreBootstrapOptions): StateCreator<AppStoreState> =>
+  (set, get) => ({
+    workspaces: options?.persistedState?.workspaces ?? [],
+    activeWorkspaceId: options?.persistedState?.activeWorkspaceId ?? null,
+    nextWorkspaceNumber: options?.persistedState?.nextWorkspaceNumber ?? 1,
   controlStateRevision: 0,
   controlApi: {
     status: 'degraded',
@@ -290,9 +312,10 @@ const createAppStoreState: StateCreator<AppStoreState> = (set, get) => ({
   },
 });
 
-export const createAppStore = () => createStore<AppStoreState>(createAppStoreState);
+export const createAppStore = (options?: AppStoreBootstrapOptions) =>
+  createStore<AppStoreState>(createAppStoreState(options));
 
-export const useAppStore = create<AppStoreState>()(createAppStoreState);
+export const useAppStore = create<AppStoreState>()(createAppStoreState());
 
 export function getControlStateSyncPayload(state: AppStoreState): ControlStateSyncPayload {
   return {
@@ -322,12 +345,30 @@ interface ControlStateBridge {
   subscribeToControlStateUpdates: (
     handler: (payload: ControlStateSyncPayload) => void,
   ) => Promise<() => void>;
+  savePersistedState?: (state: PersistedFrontendState) => Promise<void>;
+  subscribeToSidebarSnapshotUpdates?: (
+    handler: (payload: SidebarSnapshotEvent) => void,
+  ) => Promise<() => void>;
+  subscribeToAttentionUpdates?: (
+    handler: (payload: AttentionUpdateEvent) => void,
+  ) => Promise<() => void>;
 }
 
 interface ControlStateSyncResult {
   applied: boolean;
   state: ControlStateSyncPayload;
 }
+
+const noopUnlisten = () => undefined;
+const noopPersistedStateSave = async () => undefined;
+const noopEventSubscription = async () => noopUnlisten;
+const resolveOptionalBridgeMethod = <T>(key: string, fallback: T): T => {
+  try {
+    return (((tauriBridge as unknown) as Record<string, T | undefined>)[key] ?? fallback) as T;
+  } catch {
+    return fallback;
+  }
+};
 
 const stableStringify = (value: unknown): string => JSON.stringify(value);
 const sameValue = (left: unknown, right: unknown) => stableStringify(left) === stableStringify(right);
@@ -469,8 +510,29 @@ function rebaseControlState(
 
 export async function startControlStateBridge(
   store: Pick<StoreApi<AppStoreState>, 'getState' | 'subscribe'>,
-  bridge: ControlStateBridge,
+  bridge: Pick<
+    ControlStateBridge,
+    'loadPersistedState' | 'syncControlState' | 'subscribeToControlStateUpdates'
+  > &
+    Partial<ControlStateBridge>,
 ) {
+  const resolvedBridge: Required<ControlStateBridge> = {
+    loadPersistedState: bridge.loadPersistedState ?? tauriBridge.loadPersistedState,
+    syncControlState: bridge.syncControlState ?? tauriBridge.syncControlState,
+    subscribeToControlStateUpdates:
+      bridge.subscribeToControlStateUpdates ?? tauriBridge.subscribeToControlStateUpdates,
+    savePersistedState:
+      bridge.savePersistedState ??
+      resolveOptionalBridgeMethod('savePersistedState', noopPersistedStateSave),
+    subscribeToSidebarSnapshotUpdates:
+      bridge.subscribeToSidebarSnapshotUpdates ??
+      resolveOptionalBridgeMethod('subscribeToSidebarSnapshotUpdates', noopEventSubscription) ??
+      noopEventSubscription,
+    subscribeToAttentionUpdates:
+      bridge.subscribeToAttentionUpdates ??
+      resolveOptionalBridgeMethod('subscribeToAttentionUpdates', noopEventSubscription) ??
+      noopEventSubscription,
+  };
   let applyingRemoteUpdate = false;
   let syncQueued = false;
   let syncInFlight = false;
@@ -480,23 +542,40 @@ export async function startControlStateBridge(
   let pendingLocalPayload: ControlStateSyncPayload | null = null;
   let pendingLocalBasePayload: ControlStateSyncPayload | null = null;
   let authoritativePayload: ControlStateSyncPayload | null = null;
-  const applyRemotePayload = (payload: ControlStateSyncPayload) => {
-    authoritativePayload = payload;
+  const applyRemoteMutation = (apply: () => void) => {
     applyingRemoteUpdate = true;
-    store.getState().hydrateControlState(payload);
+    apply();
     applyingRemoteUpdate = false;
   };
+  const applyRemotePayload = (payload: ControlStateSyncPayload) => {
+    authoritativePayload = payload;
+    applyRemoteMutation(() => {
+      store.getState().hydrateControlState(payload);
+    });
+  };
 
-  const persistedState = await bridge.loadPersistedState();
+  const persistedState = await resolvedBridge.loadPersistedState();
   if (persistedState) {
     applyRemotePayload(persistedState);
   }
 
-  const stopListening = await bridge.subscribeToControlStateUpdates((payload) => {
+  const stopListening = await resolvedBridge.subscribeToControlStateUpdates((payload) => {
     applyRemotePayload(payload);
   });
 
-  const latestPersistedState = await bridge.loadPersistedState();
+  const stopSidebarSnapshotSync = await resolvedBridge.subscribeToSidebarSnapshotUpdates((payload) => {
+    applyRemoteMutation(() => {
+      store.getState().updateSidebarSnapshot(payload.workspaceId, payload.snapshot);
+    });
+  });
+
+  const stopAttentionSync = await resolvedBridge.subscribeToAttentionUpdates((payload) => {
+    applyRemoteMutation(() => {
+      store.getState().setPaneStatus(payload.workspaceId, payload.paneId, payload.status, payload.reason);
+    });
+  });
+
+  const latestPersistedState = await resolvedBridge.loadPersistedState();
   if (latestPersistedState && latestPersistedState.revision > store.getState().controlStateRevision) {
     applyRemotePayload(latestPersistedState);
   }
@@ -515,21 +594,22 @@ export async function startControlStateBridge(
     syncQueued = false;
     syncInFlight = true;
     const inFlightMutation = pendingLocalMutation;
-    const result = await bridge.syncControlState(payload);
+    const result = await resolvedBridge.syncControlState(payload);
     if (result) {
       if (result.applied) {
         if (pendingLocalMutation === inFlightMutation) {
           pendingLocalPayload = null;
           pendingLocalBasePayload = null;
           applyRemotePayload(result.state);
+          await resolvedBridge.savePersistedState(getPersistedFrontendState(result.state));
         } else if (pendingLocalPayload) {
           const rebasedPayload = rebaseControlState(payload, pendingLocalPayload, result.state);
           authoritativePayload = result.state;
           pendingLocalBasePayload = result.state;
           pendingLocalPayload = rebasedPayload;
-          applyingRemoteUpdate = true;
-          store.getState().hydrateControlState(rebasedPayload);
-          applyingRemoteUpdate = false;
+          applyRemoteMutation(() => {
+            store.getState().hydrateControlState(rebasedPayload);
+          });
           syncQueued = true;
         }
       } else {
@@ -543,9 +623,9 @@ export async function startControlStateBridge(
           authoritativePayload = result.state;
           pendingLocalBasePayload = result.state;
           pendingLocalPayload = rebasedPayload;
-          applyingRemoteUpdate = true;
-          store.getState().hydrateControlState(rebasedPayload);
-          applyingRemoteUpdate = false;
+          applyRemoteMutation(() => {
+            store.getState().hydrateControlState(rebasedPayload);
+          });
           syncQueued = true;
         }
       }
@@ -575,6 +655,8 @@ export async function startControlStateBridge(
   return () => {
     stopped = true;
     stopListening();
+    stopSidebarSnapshotSync();
+    stopAttentionSync();
     stopSyncing();
   };
 }

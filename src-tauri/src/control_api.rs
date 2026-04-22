@@ -16,10 +16,12 @@ use tauri::{AppHandle, Emitter};
 
 use crate::{
     models::{PaneStatus, PersistedAppState},
-    observers,
+    observers, persistence,
 };
 
 pub const CONTROL_STATE_UPDATED_EVENT: &str = "control-state-updated";
+pub const WORKSPACE_SIDEBAR_SNAPSHOT_EVENT: &str = "workspace-sidebar-snapshot";
+pub const PANE_STATUS_UPDATED_EVENT: &str = "pane-status-updated";
 pub const CONTROL_API_ADDRESS: &str = "127.0.0.1:41731";
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -146,6 +148,23 @@ pub struct PaneFocusResponse {
 
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
+pub struct WorkspaceSidebarSnapshotEvent {
+    pub workspace_id: String,
+    pub snapshot: crate::models::PersistedSidebarSnapshot,
+}
+
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct PaneStatusUpdatedEvent {
+    pub workspace_id: String,
+    pub pane_id: String,
+    pub status: PaneStatusKind,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
 pub struct WorkspaceFocusResponse {
     pub workspace_id: String,
 }
@@ -214,6 +233,10 @@ pub struct LocalControlState {
 impl LocalControlState {
     #[cfg(test)]
     pub fn current_state(&self) -> Result<PersistedAppState, ControlApiError> {
+        Ok(self.read_state()?.persisted.clone())
+    }
+
+    pub fn persisted_state(&self) -> Result<PersistedAppState, ControlApiError> {
         Ok(self.read_state()?.persisted.clone())
     }
 
@@ -479,18 +502,57 @@ pub fn emit_control_state_update_for(
     app_handle: &AppHandle,
     control_state: &LocalControlState,
 ) -> Result<(), ControlApiError> {
+    let payload = control_state.sync_live_payload()?;
     app_handle
-        .emit(
-            CONTROL_STATE_UPDATED_EVENT,
-            control_state.sync_live_payload()?,
-        )
+        .emit(CONTROL_STATE_UPDATED_EVENT, payload.clone())
         .map_err(|error| {
             ControlApiError::Internal(format!("failed to emit control-state update: {error}"))
-        })
+        })?;
+
+    for workspace in &payload.workspaces {
+        app_handle
+            .emit(
+                WORKSPACE_SIDEBAR_SNAPSHOT_EVENT,
+                WorkspaceSidebarSnapshotEvent {
+                    workspace_id: workspace.id.clone(),
+                    snapshot: workspace.sidebar_snapshot.clone(),
+                },
+            )
+            .map_err(|error| {
+                ControlApiError::Internal(format!(
+                    "failed to emit workspace sidebar snapshot: {error}"
+                ))
+            })?;
+
+        for pane in workspace.panes.values() {
+            app_handle
+                .emit(
+                    PANE_STATUS_UPDATED_EVENT,
+                    PaneStatusUpdatedEvent {
+                        workspace_id: workspace.id.clone(),
+                        pane_id: pane.id.clone(),
+                        status: PaneStatusKind::from(pane.status),
+                        reason: pane.status_reason.clone(),
+                    },
+                )
+                .map_err(|error| {
+                    ControlApiError::Internal(format!("failed to emit pane status update: {error}"))
+                })?;
+        }
+    }
+
+    Ok(())
 }
 
 fn emit_control_state_update(state: &ControlApiRouterState) -> Result<(), ControlApiError> {
     if let Some(app_handle) = &state.app_handle {
+        persistence::save_state(app_handle, &state.control_state.persisted_state()?).map_err(
+            |error| {
+                ControlApiError::Internal(format!(
+                    "failed to persist control-state update: {error}"
+                ))
+            },
+        )?;
         emit_control_state_update_for(app_handle, &state.control_state)?;
     }
 

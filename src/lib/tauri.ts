@@ -2,8 +2,8 @@ import * as coreApi from '@tauri-apps/api/core';
 import * as eventApi from '@tauri-apps/api/event';
 import type { InvokeArgs } from '@tauri-apps/api/core';
 import type { UnlistenFn } from '@tauri-apps/api/event';
-import type { ControlApiState, ShellType } from '../types';
-import type { ControlStateSyncPayload } from '../store/appStore';
+import type { ControlApiState, PaneStatus, ShellType, WorkspaceState } from '../types';
+import type { ControlStateSyncPayload, PersistedFrontendState } from '../store/appStore';
 
 type InvokeFn = <T>(cmd: string, args?: InvokeArgs) => Promise<T>;
 type ListenFn = <T>(
@@ -29,10 +29,24 @@ export type TerminalBridgeSubscription =
   | { kind: 'unavailable'; reason: string; unlisten: UnlistenFn };
 
 const CONTROL_STATE_UPDATED_EVENT = 'control-state-updated';
+const WORKSPACE_SIDEBAR_SNAPSHOT_EVENT = 'workspace-sidebar-snapshot';
+const PANE_STATUS_UPDATED_EVENT = 'pane-status-updated';
 
 interface ControlStateSyncResult {
   applied: boolean;
   state: ControlStateSyncPayload;
+}
+
+export interface SidebarSnapshotEvent {
+  workspaceId: string;
+  snapshot: WorkspaceState['sidebarSnapshot'];
+}
+
+export interface AttentionUpdateEvent {
+  workspaceId: string;
+  paneId: string;
+  status: PaneStatus;
+  reason?: string;
 }
 
 export interface TerminalBridge {
@@ -98,6 +112,57 @@ export async function subscribeToControlStateUpdates(
     });
   } catch (error) {
     warnBridgeFailure('subscribeToControlStateUpdates', error);
+    return noopUnlisten;
+  }
+}
+
+export async function savePersistedState(
+  state: PersistedFrontendState,
+  invokeImpl: InvokeFn = tauriInvoke,
+): Promise<void> {
+  if (!coreApi.isTauri() && invokeImpl === tauriInvoke) {
+    return;
+  }
+
+  try {
+    await invokeImpl('save_persisted_state', { state });
+  } catch (error) {
+    warnBridgeFailure('savePersistedState', error);
+  }
+}
+
+export async function subscribeToSidebarSnapshotUpdates(
+  handler: (payload: SidebarSnapshotEvent) => void,
+  listenImpl: ListenFn = tauriListen,
+): Promise<UnlistenFn> {
+  if (shouldUseNoopBridge(tauriInvoke, listenImpl)) {
+    return noopUnlisten;
+  }
+
+  try {
+    return await listenImpl<SidebarSnapshotEvent>(WORKSPACE_SIDEBAR_SNAPSHOT_EVENT, (event) => {
+      handler(event.payload);
+    });
+  } catch (error) {
+    warnBridgeFailure('subscribeToSidebarSnapshotUpdates', error);
+    return noopUnlisten;
+  }
+}
+
+export async function subscribeToAttentionUpdates(
+  handler: (payload: AttentionUpdateEvent) => void,
+  listenImpl: ListenFn = tauriListen,
+): Promise<UnlistenFn> {
+  if (shouldUseNoopBridge(tauriInvoke, listenImpl)) {
+    return noopUnlisten;
+  }
+
+  try {
+    return await listenImpl<AttentionUpdateEvent>(PANE_STATUS_UPDATED_EVENT, (event) => {
+      handler(event.payload);
+    });
+  } catch (error) {
+    warnBridgeFailure('subscribeToAttentionUpdates', error);
     return noopUnlisten;
   }
 }
