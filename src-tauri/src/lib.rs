@@ -1,5 +1,7 @@
 mod commands;
+mod control_api;
 mod models;
+mod observers;
 mod persistence;
 mod session;
 
@@ -7,15 +9,49 @@ use commands::{
     close_pane_session, load_persisted_state, save_persisted_state, spawn_pane_session,
     write_pane_input,
 };
+use control_api::LocalControlState;
 use session::SessionManager;
 use tauri::Manager;
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    let control_state = LocalControlState::default();
     let app = tauri::Builder::default()
+        .manage(control_state.clone())
         .manage(SessionManager::default())
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
+        .setup({
+            let control_state = control_state.clone();
+            move |app| {
+                match persistence::load_state(app.handle()) {
+                    Ok(state) => {
+                        if let Err(error) = control_state.replace_state(state) {
+                            eprintln!("failed to initialize local control state: {error}");
+                        }
+                    }
+                    Err(error) => {
+                        eprintln!("failed to load persisted state during startup: {error}");
+                    }
+                }
+
+                let router = control_api::router(control_state.clone());
+                tauri::async_runtime::spawn(async move {
+                    match tokio::net::TcpListener::bind("127.0.0.1:41731").await {
+                        Ok(listener) => {
+                            if let Err(error) = axum::serve(listener, router).await {
+                                eprintln!("local control API stopped: {error}");
+                            }
+                        }
+                        Err(error) => {
+                            eprintln!("failed to bind local control API: {error}");
+                        }
+                    }
+                });
+
+                Ok(())
+            }
+        })
         .invoke_handler(tauri::generate_handler![
             spawn_pane_session,
             write_pane_input,

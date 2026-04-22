@@ -59,6 +59,17 @@ pub struct PersistedPaneRecord {
     pub created_at: String,
 }
 
+impl PersistedPaneRecord {
+    pub fn session_summary(&self) -> PersistedSessionSummary {
+        PersistedSessionSummary {
+            pane_id: self.id.clone(),
+            shell_type: self.shell_type,
+            status: self.status,
+            reason: self.status_reason.clone(),
+        }
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct PersistedSessionSummary {
