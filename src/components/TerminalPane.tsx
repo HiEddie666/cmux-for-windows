@@ -34,6 +34,7 @@ export function TerminalPane({ workspaceId, paneId }: TerminalPaneProps) {
   const getCurrentPane = () =>
     useAppStore.getState().workspaces.find((workspace) => workspace.id === workspaceId)?.panes[paneId];
   const paneExistsInStore = () => Boolean(getCurrentPane());
+  const getCurrentSessionId = () => getCurrentPane()?.sessionId;
 
   useEffect(() => {
     if (!shellType || canUseInteractiveTerminal) {
@@ -47,6 +48,7 @@ export function TerminalPane({ workspaceId, paneId }: TerminalPaneProps) {
     setPaneRuntimeState(workspaceId, paneId, {
       status: 'idle',
       statusReason: 'Terminal preview is inactive in this environment.',
+      sessionId: null,
     });
   }, [canUseInteractiveTerminal, paneId, setPaneRuntimeState, shellType, workspaceId]);
 
@@ -76,6 +78,10 @@ export function TerminalPane({ workspaceId, paneId }: TerminalPaneProps) {
     };
 
     const handleSessionExit = (event: PaneExitEvent) => {
+      if (event.sessionId !== getCurrentSessionId()) {
+        return;
+      }
+
       sessionExited = true;
       disableInteractivity();
       unlistenExit();
@@ -83,6 +89,7 @@ export function TerminalPane({ workspaceId, paneId }: TerminalPaneProps) {
       setPaneRuntimeState(workspaceId, paneId, {
         status: 'idle',
         statusReason: event.reason ?? 'Terminal session ended.',
+        sessionId: null,
       });
     };
 
@@ -165,6 +172,7 @@ export function TerminalPane({ workspaceId, paneId }: TerminalPaneProps) {
           setPaneRuntimeState(workspaceId, paneId, {
             status: 'idle',
             statusReason: 'Browser preview mode: terminal session bridge is inactive.',
+            sessionId: null,
           });
         }
 
@@ -181,6 +189,7 @@ export function TerminalPane({ workspaceId, paneId }: TerminalPaneProps) {
         setPaneRuntimeState(workspaceId, paneId, {
           status: 'idle',
           statusReason: nextUnlisten.reason,
+          sessionId: null,
         });
         return;
       }
@@ -190,6 +199,7 @@ export function TerminalPane({ workspaceId, paneId }: TerminalPaneProps) {
         setPaneRuntimeState(workspaceId, paneId, {
           status: 'idle',
           statusReason: nextExitUnlisten.reason,
+          sessionId: null,
         });
         return;
       }
@@ -204,6 +214,7 @@ export function TerminalPane({ workspaceId, paneId }: TerminalPaneProps) {
         setPaneRuntimeState(workspaceId, paneId, {
           status: 'running',
           statusReason: null,
+          sessionId: spawnResult.sessionId,
         });
         return;
       }
@@ -212,6 +223,7 @@ export function TerminalPane({ workspaceId, paneId }: TerminalPaneProps) {
       setPaneRuntimeState(workspaceId, paneId, {
         status: 'idle',
         statusReason: spawnResult.reason,
+        sessionId: null,
       });
     };
 

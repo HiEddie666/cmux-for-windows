@@ -93,7 +93,11 @@ const createAppStoreState: StateCreator<AppStoreState> = (set, get) => ({
   setPaneShellType: (workspaceId, paneId, shellType) =>
     set((state) => ({
       workspaces: state.workspaces.map((workspace) =>
-        workspace.id !== workspaceId || !workspace.panes[paneId]
+        workspace.id !== workspaceId ||
+        !workspace.panes[paneId] ||
+        workspace.panes[paneId].sessionId ||
+        workspace.panes[paneId].status === 'running' ||
+        workspace.panes[paneId].status === 'needs_input'
           ? workspace
           : {
               ...workspace,

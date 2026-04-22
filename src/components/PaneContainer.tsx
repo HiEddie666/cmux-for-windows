@@ -46,6 +46,7 @@ export function PaneContainer({ workspaceId, paneId, children }: PaneContainerPr
   const statusLabel = pane.status.replace('_', ' ');
   const statusReason =
     pane.statusReason ?? (pane.status === 'needs_input' ? 'Waiting for confirmation.' : 'Session placeholder ready.');
+  const isShellSwitchDisabled = Boolean(pane.sessionId) || pane.status === 'running' || pane.status === 'needs_input';
 
   const handleShellTypeChange = (event: ChangeEvent<HTMLSelectElement>) => {
     setPaneShellType(workspaceId, paneId, event.target.value as ShellType);
@@ -78,6 +79,7 @@ export function PaneContainer({ workspaceId, paneId, children }: PaneContainerPr
             aria-label={`Shell for ${paneId}`}
             value={pane.shellType}
             onChange={handleShellTypeChange}
+            disabled={isShellSwitchDisabled}
             className="rounded-full border border-zinc-800 bg-zinc-950 px-3 py-1 text-[10px] font-semibold uppercase tracking-[0.18em] text-zinc-200 outline-none transition focus:border-sky-400/60"
           >
             {SHELL_OPTIONS.map((option) => (

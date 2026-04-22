@@ -35,7 +35,7 @@ const {
     current: null as null | ((data: string) => void),
   },
   paneExitHandlerRef: {
-    current: null as null | ((event: { kind: string; reason?: string }) => void),
+    current: null as null | ((event: { kind: string; reason?: string; sessionId?: string }) => void),
   },
 }));
 
@@ -178,7 +178,7 @@ describe('TerminalPane', () => {
 
   it('marks the pane running when an interactive terminal session starts', async () => {
     isTauriMock.mockReturnValue(true);
-    terminalBridgeMock.spawnPaneSession.mockResolvedValue({ kind: 'connected' });
+    terminalBridgeMock.spawnPaneSession.mockResolvedValue({ kind: 'connected', sessionId: 'session-1' });
 
     render(<TerminalPane workspaceId="workspace-1" paneId="pane-1" />);
 
@@ -186,6 +186,7 @@ describe('TerminalPane', () => {
       const pane = useAppStore.getState().workspaces[0].panes['pane-1'];
       expect(pane.status).toBe('running');
       expect(pane.statusReason).toBeUndefined();
+      expect(pane.sessionId).toBe('session-1');
     });
   });
 
@@ -207,7 +208,7 @@ describe('TerminalPane', () => {
 
   it('can recover a pane from needs_input to running when the session connects', async () => {
     isTauriMock.mockReturnValue(true);
-    terminalBridgeMock.spawnPaneSession.mockResolvedValue({ kind: 'connected' });
+    terminalBridgeMock.spawnPaneSession.mockResolvedValue({ kind: 'connected', sessionId: 'session-1' });
     useAppStore.getState().setPaneStatus('workspace-1', 'pane-1', 'needs_input', 'Approve pending command');
 
     render(<TerminalPane workspaceId="workspace-1" paneId="pane-1" />);
@@ -221,7 +222,7 @@ describe('TerminalPane', () => {
 
   it('cleans up listeners and terminal resources on unmount', async () => {
     isTauriMock.mockReturnValue(true);
-    terminalBridgeMock.spawnPaneSession.mockResolvedValue({ kind: 'connected' });
+    terminalBridgeMock.spawnPaneSession.mockResolvedValue({ kind: 'connected', sessionId: 'session-1' });
     const unlisten = vi.fn();
     terminalBridgeMock.subscribePaneOutput.mockResolvedValue({
       kind: 'subscribed',
@@ -289,7 +290,7 @@ describe('TerminalPane', () => {
 
   it('marks the pane idle when the backend reports that the session exited', async () => {
     isTauriMock.mockReturnValue(true);
-    terminalBridgeMock.spawnPaneSession.mockResolvedValue({ kind: 'connected' });
+    terminalBridgeMock.spawnPaneSession.mockResolvedValue({ kind: 'connected', sessionId: 'session-1' });
 
     render(<TerminalPane workspaceId="workspace-1" paneId="pane-1" />);
 
@@ -300,18 +301,20 @@ describe('TerminalPane', () => {
     paneExitHandlerRef.current?.({
       kind: 'exited',
       reason: 'Shell exited',
+      sessionId: 'session-1',
     });
 
     await waitFor(() => {
       const pane = useAppStore.getState().workspaces[0].panes['pane-1'];
       expect(pane.status).toBe('idle');
       expect(pane.statusReason).toBe('Shell exited');
+      expect(pane.sessionId).toBeUndefined();
     });
   });
 
   it('requests backend teardown only when the pane has been removed from store', async () => {
     isTauriMock.mockReturnValue(true);
-    terminalBridgeMock.spawnPaneSession.mockResolvedValue({ kind: 'connected' });
+    terminalBridgeMock.spawnPaneSession.mockResolvedValue({ kind: 'connected', sessionId: 'session-1' });
 
     const mounted = render(<TerminalPane workspaceId="workspace-1" paneId="pane-1" />);
 
@@ -344,5 +347,29 @@ describe('TerminalPane', () => {
     removed.unmount();
 
     expect(terminalBridgeMock.closePaneSession).toHaveBeenCalledWith('pane-1');
+  });
+
+  it('ignores exit events from stale sessions', async () => {
+    isTauriMock.mockReturnValue(true);
+    terminalBridgeMock.spawnPaneSession.mockResolvedValue({ kind: 'connected', sessionId: 'session-2' });
+
+    render(<TerminalPane workspaceId="workspace-1" paneId="pane-1" />);
+
+    await waitFor(() => {
+      const pane = useAppStore.getState().workspaces[0].panes['pane-1'];
+      expect(pane.status).toBe('running');
+      expect(pane.sessionId).toBe('session-2');
+    });
+
+    paneExitHandlerRef.current?.({
+      kind: 'exited',
+      reason: 'Old shell exited',
+      sessionId: 'session-1',
+    });
+
+    const pane = useAppStore.getState().workspaces[0].panes['pane-1'];
+    expect(pane.status).toBe('running');
+    expect(pane.statusReason).toBeUndefined();
+    expect(pane.sessionId).toBe('session-2');
   });
 });

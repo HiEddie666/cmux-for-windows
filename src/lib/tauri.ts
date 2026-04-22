@@ -11,7 +11,7 @@ type ListenFn = <T>(
 ) => Promise<UnlistenFn>;
 
 export type TerminalBridgeSpawnResult =
-  | { kind: 'connected' }
+  | { kind: 'connected'; sessionId: string }
   | { kind: 'noop'; reason: string }
   | { kind: 'unavailable'; reason: string };
 
@@ -70,12 +70,12 @@ export function createTerminalBridge(
       }
 
       try {
-        await invokeImpl('spawn_pane_session', {
+        const result = await invokeImpl<{ sessionId: string }>('spawn_pane_session', {
           workspaceId,
           paneId,
           shellType,
         });
-        return { kind: 'connected' };
+        return { kind: 'connected', sessionId: result.sessionId };
       } catch (error) {
         warnBridgeFailure('spawnPaneSession', error);
         return { kind: 'unavailable', reason: BRIDGE_UNAVAILABLE_REASON };

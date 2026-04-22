@@ -28,16 +28,17 @@ describe('createTerminalBridge', () => {
 
   it('calls invoke with workspace and pane identifiers', async () => {
     isTauriMock.mockReturnValue(true);
-    const invoke = vi.fn().mockResolvedValue(undefined);
+    const invoke = vi.fn().mockResolvedValue({ sessionId: 'session-1' });
     const bridge = createTerminalBridge(invoke as never, defaultListenMock as never);
 
-    await bridge.spawnPaneSession('workspace-1', 'pane-1', 'powershell');
+    const result = await bridge.spawnPaneSession('workspace-1', 'pane-1', 'powershell');
 
     expect(invoke).toHaveBeenCalledWith('spawn_pane_session', {
       workspaceId: 'workspace-1',
       paneId: 'pane-1',
       shellType: 'powershell',
     });
+    expect(result).toEqual({ kind: 'connected', sessionId: 'session-1' });
   });
 
   it('returns noop results outside Tauri without invoking backend APIs', async () => {
@@ -63,7 +64,7 @@ describe('createTerminalBridge', () => {
     const invoke = vi
       .fn()
       .mockRejectedValueOnce(new Error('missing command'))
-      .mockResolvedValueOnce(undefined);
+      .mockResolvedValueOnce({ sessionId: 'session-2' });
     const bridge = createTerminalBridge(invoke as never, defaultListenMock as never);
 
     const first = await bridge.spawnPaneSession('workspace-1', 'pane-1', 'powershell');
@@ -73,7 +74,7 @@ describe('createTerminalBridge', () => {
       kind: 'unavailable',
       reason: 'Terminal backend unavailable until Task 6 lands.',
     });
-    expect(second).toEqual({ kind: 'connected' });
+    expect(second).toEqual({ kind: 'connected', sessionId: 'session-2' });
     expect(invoke).toHaveBeenNthCalledWith(2, 'spawn_pane_session', {
       workspaceId: 'workspace-1',
       paneId: 'pane-2',
@@ -86,13 +87,13 @@ describe('createTerminalBridge', () => {
     const invoke = vi
       .fn()
       .mockRejectedValueOnce(new Error('pipe closed'))
-      .mockResolvedValueOnce(undefined);
+      .mockResolvedValueOnce({ sessionId: 'session-2' });
     const bridge = createTerminalBridge(invoke as never, defaultListenMock as never);
 
     await bridge.writePaneInput('pane-1', 'dir');
     const spawnResult = await bridge.spawnPaneSession('workspace-1', 'pane-2', 'powershell');
 
-    expect(spawnResult).toEqual({ kind: 'connected' });
+    expect(spawnResult).toEqual({ kind: 'connected', sessionId: 'session-2' });
     expect(invoke).toHaveBeenNthCalledWith(1, 'write_pane_input', {
       paneId: 'pane-1',
       data: 'dir',

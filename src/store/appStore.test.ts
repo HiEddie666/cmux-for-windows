@@ -19,4 +19,20 @@ describe('appStore', () => {
 
     expect(store.getState().workspaceHasAttention(workspace.id)).toBe(true);
   });
+
+  it('does not switch shell type while a pane session is active', () => {
+    const store = createAppStore();
+    const workspace = store.getState().createWorkspace('C:/work/repo');
+    const paneId = workspace.activePaneId;
+
+    store.getState().setPaneRuntimeState(workspace.id, paneId, {
+      status: 'running',
+      sessionId: 'session-1',
+    });
+    store.getState().setPaneShellType(workspace.id, paneId, 'cmd');
+
+    const pane = store.getState().workspaces[0].panes[paneId];
+    expect(pane.shellType).toBe('powershell');
+    expect(pane.title).toBe('PowerShell');
+  });
 });
