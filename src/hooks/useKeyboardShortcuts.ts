@@ -25,8 +25,12 @@ const toShortcutKey = (event: KeyboardEvent) => {
   return `${ctrl}${shift}${normalizeKey(event.key)}`;
 };
 
-export function useKeyboardShortcuts(bindings: ShortcutBindings) {
+export function useKeyboardShortcuts(bindings: ShortcutBindings, enabled = true) {
   const handleKeyDown = useEffectEvent((event: KeyboardEvent) => {
+    if (!enabled) {
+      return;
+    }
+
     if (event.defaultPrevented || isEditableTarget(event.target)) {
       return;
     }
@@ -41,11 +45,15 @@ export function useKeyboardShortcuts(bindings: ShortcutBindings) {
   });
 
   useEffect(() => {
+    if (!enabled) {
+      return;
+    }
+
     const onKeyDown = (event: KeyboardEvent) => {
       handleKeyDown(event);
     };
 
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, []);
+  }, [enabled]);
 }

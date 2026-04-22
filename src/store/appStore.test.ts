@@ -691,4 +691,536 @@ describe('appStore', () => {
 
     stop();
   });
+
+  it('rebases newer local edits over stale authoritative responses without dropping backend focus changes', async () => {
+    const store = createAppStore();
+    let resolveFirstSync:
+      | ((value: {
+          applied: boolean;
+          state: ControlStateSyncPayload;
+        }) => void)
+      | undefined;
+    const syncControlState = vi
+      .fn()
+      .mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            resolveFirstSync = resolve;
+          }),
+      )
+      .mockResolvedValueOnce({
+        applied: true,
+        state: {
+          revision: 6,
+          controlApi: {
+            status: 'available',
+            address: '127.0.0.1:41731',
+          },
+          activeWorkspaceId: 'workspace-2',
+          nextWorkspaceNumber: 3,
+          workspaces: [
+            {
+              id: 'workspace-1',
+              name: 'Workspace 1',
+              rootPath: 'C:/repo-1',
+              layoutTree: { kind: 'pane', paneId: 'pane-1' },
+              panes: {
+                'pane-1': {
+                  id: 'pane-1',
+                  workspaceId: 'workspace-1',
+                  shellType: 'powershell',
+                  title: 'PowerShell',
+                  status: 'needs_input',
+                  statusReason: 'second local edit',
+                  createdAt: '2026-04-23T00:00:00.000Z',
+                },
+              },
+              activePaneId: 'pane-1',
+              sidebarSnapshot: {
+                rootPath: 'C:/repo-1',
+                gitDirty: false,
+                activePorts: [],
+                sessionSummaries: [],
+              },
+              createdAt: '2026-04-23T00:00:00.000Z',
+              updatedAt: '2026-04-23T00:00:02.000Z',
+            },
+            {
+              id: 'workspace-2',
+              name: 'Workspace 2',
+              rootPath: 'C:/repo-2',
+              layoutTree: { kind: 'pane', paneId: 'pane-2' },
+              panes: {
+                'pane-2': {
+                  id: 'pane-2',
+                  workspaceId: 'workspace-2',
+                  shellType: 'cmd',
+                  title: 'CMD',
+                  status: 'running',
+                  createdAt: '2026-04-23T00:00:00.000Z',
+                },
+              },
+              activePaneId: 'pane-2',
+              sidebarSnapshot: {
+                rootPath: 'C:/repo-2',
+                gitDirty: true,
+                activePorts: [3000],
+                sessionSummaries: [],
+              },
+              createdAt: '2026-04-23T00:00:00.000Z',
+              updatedAt: '2026-04-23T00:00:02.000Z',
+            },
+          ],
+        },
+      });
+
+    const initialState: ControlStateSyncPayload = {
+      revision: 4,
+      controlApi: {
+        status: 'available',
+        address: '127.0.0.1:41731',
+      },
+      activeWorkspaceId: 'workspace-1',
+      nextWorkspaceNumber: 3,
+      workspaces: [
+        {
+          id: 'workspace-1',
+          name: 'Workspace 1',
+          rootPath: 'C:/repo-1',
+          layoutTree: { kind: 'pane', paneId: 'pane-1' },
+          panes: {
+            'pane-1': {
+              id: 'pane-1',
+              workspaceId: 'workspace-1',
+              shellType: 'powershell',
+              title: 'PowerShell',
+              status: 'idle',
+              createdAt: '2026-04-23T00:00:00.000Z',
+            },
+          },
+          activePaneId: 'pane-1',
+          sidebarSnapshot: {
+            rootPath: 'C:/repo-1',
+            gitDirty: false,
+            activePorts: [],
+            sessionSummaries: [],
+          },
+          createdAt: '2026-04-23T00:00:00.000Z',
+          updatedAt: '2026-04-23T00:00:00.000Z',
+        },
+        {
+          id: 'workspace-2',
+          name: 'Workspace 2',
+          rootPath: 'C:/repo-2',
+          layoutTree: { kind: 'pane', paneId: 'pane-2' },
+          panes: {
+            'pane-2': {
+              id: 'pane-2',
+              workspaceId: 'workspace-2',
+              shellType: 'cmd',
+              title: 'CMD',
+              status: 'idle',
+              createdAt: '2026-04-23T00:00:00.000Z',
+            },
+          },
+          activePaneId: 'pane-2',
+          sidebarSnapshot: {
+            rootPath: 'C:/repo-2',
+            gitDirty: false,
+            activePorts: [],
+            sessionSummaries: [],
+          },
+          createdAt: '2026-04-23T00:00:00.000Z',
+          updatedAt: '2026-04-23T00:00:00.000Z',
+        },
+      ],
+    };
+
+    const stop = await startControlStateBridge(store, {
+      loadPersistedState: async () => initialState,
+      syncControlState,
+      subscribeToControlStateUpdates: async () => () => undefined,
+    });
+
+    syncControlState.mockClear();
+    store.getState().setPaneStatus('workspace-1', 'pane-1', 'running', 'first local edit');
+    await vi.waitFor(() => {
+      expect(syncControlState).toHaveBeenCalledTimes(1);
+    });
+
+    store.getState().setPaneStatus('workspace-1', 'pane-1', 'needs_input', 'second local edit');
+    resolveFirstSync?.({
+      applied: false,
+      state: {
+        revision: 5,
+        controlApi: {
+          status: 'available',
+          address: '127.0.0.1:41731',
+        },
+        activeWorkspaceId: 'workspace-2',
+        nextWorkspaceNumber: 3,
+        workspaces: [
+          {
+            id: 'workspace-1',
+            name: 'Workspace 1',
+            rootPath: 'C:/repo-1',
+            layoutTree: { kind: 'pane', paneId: 'pane-1' },
+            panes: {
+              'pane-1': {
+                id: 'pane-1',
+                workspaceId: 'workspace-1',
+                shellType: 'powershell',
+                title: 'PowerShell',
+                status: 'idle',
+                createdAt: '2026-04-23T00:00:00.000Z',
+              },
+            },
+            activePaneId: 'pane-1',
+            sidebarSnapshot: {
+              rootPath: 'C:/repo-1',
+              gitDirty: false,
+              activePorts: [],
+              sessionSummaries: [],
+            },
+            createdAt: '2026-04-23T00:00:00.000Z',
+            updatedAt: '2026-04-23T00:00:01.000Z',
+          },
+          {
+            id: 'workspace-2',
+            name: 'Workspace 2',
+            rootPath: 'C:/repo-2',
+            layoutTree: { kind: 'pane', paneId: 'pane-2' },
+            panes: {
+              'pane-2': {
+                id: 'pane-2',
+                workspaceId: 'workspace-2',
+                shellType: 'cmd',
+                title: 'CMD',
+                status: 'running',
+                createdAt: '2026-04-23T00:00:00.000Z',
+              },
+            },
+            activePaneId: 'pane-2',
+            sidebarSnapshot: {
+              rootPath: 'C:/repo-2',
+              gitDirty: true,
+              activePorts: [3000],
+              sessionSummaries: [],
+            },
+            createdAt: '2026-04-23T00:00:00.000Z',
+            updatedAt: '2026-04-23T00:00:01.000Z',
+          },
+        ],
+      },
+    });
+
+    await vi.waitFor(() => {
+      expect(syncControlState).toHaveBeenCalledTimes(2);
+    });
+
+    expect(syncControlState).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        revision: 5,
+        activeWorkspaceId: 'workspace-2',
+        workspaces: [
+          expect.objectContaining({
+            id: 'workspace-1',
+            panes: expect.objectContaining({
+              'pane-1': expect.objectContaining({
+                status: 'needs_input',
+                statusReason: 'second local edit',
+              }),
+            }),
+          }),
+          expect.objectContaining({
+            id: 'workspace-2',
+            panes: expect.objectContaining({
+              'pane-2': expect.objectContaining({
+                status: 'running',
+              }),
+            }),
+            sidebarSnapshot: expect.objectContaining({
+              activePorts: [3000],
+            }),
+          }),
+        ],
+      }),
+    );
+
+    stop();
+  });
+
+  it('rebases newer local edits over applied responses without dropping backend focus changes', async () => {
+    const store = createAppStore();
+    let resolveFirstSync:
+      | ((value: {
+          applied: boolean;
+          state: ControlStateSyncPayload;
+        }) => void)
+      | undefined;
+    const syncControlState = vi
+      .fn()
+      .mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            resolveFirstSync = resolve;
+          }),
+      )
+      .mockResolvedValueOnce({
+        applied: true,
+        state: {
+          revision: 7,
+          controlApi: {
+            status: 'available',
+            address: '127.0.0.1:41731',
+          },
+          activeWorkspaceId: 'workspace-2',
+          nextWorkspaceNumber: 3,
+          workspaces: [
+            {
+              id: 'workspace-1',
+              name: 'Workspace 1',
+              rootPath: 'C:/repo-1',
+              layoutTree: { kind: 'pane', paneId: 'pane-1' },
+              panes: {
+                'pane-1': {
+                  id: 'pane-1',
+                  workspaceId: 'workspace-1',
+                  shellType: 'powershell',
+                  title: 'PowerShell',
+                  status: 'needs_input',
+                  statusReason: 'second local edit',
+                  createdAt: '2026-04-23T00:00:00.000Z',
+                },
+              },
+              activePaneId: 'pane-1',
+              sidebarSnapshot: {
+                rootPath: 'C:/repo-1',
+                gitDirty: false,
+                activePorts: [],
+                sessionSummaries: [
+                  {
+                    paneId: 'pane-1',
+                    shellType: 'powershell',
+                    status: 'running',
+                  },
+                ],
+              },
+              createdAt: '2026-04-23T00:00:00.000Z',
+              updatedAt: '2026-04-23T00:00:03.000Z',
+            },
+            {
+              id: 'workspace-2',
+              name: 'Workspace 2',
+              rootPath: 'C:/repo-2',
+              layoutTree: { kind: 'pane', paneId: 'pane-2' },
+              panes: {
+                'pane-2': {
+                  id: 'pane-2',
+                  workspaceId: 'workspace-2',
+                  shellType: 'cmd',
+                  title: 'CMD',
+                  status: 'running',
+                  createdAt: '2026-04-23T00:00:00.000Z',
+                },
+              },
+              activePaneId: 'pane-2',
+              sidebarSnapshot: {
+                rootPath: 'C:/repo-2',
+                gitDirty: true,
+                activePorts: [3000],
+                sessionSummaries: [],
+              },
+              createdAt: '2026-04-23T00:00:00.000Z',
+              updatedAt: '2026-04-23T00:00:03.000Z',
+            },
+          ],
+        },
+      });
+
+    const initialState: ControlStateSyncPayload = {
+      revision: 5,
+      controlApi: {
+        status: 'available',
+        address: '127.0.0.1:41731',
+      },
+      activeWorkspaceId: 'workspace-1',
+      nextWorkspaceNumber: 3,
+      workspaces: [
+        {
+          id: 'workspace-1',
+          name: 'Workspace 1',
+          rootPath: 'C:/repo-1',
+          layoutTree: { kind: 'pane', paneId: 'pane-1' },
+          panes: {
+            'pane-1': {
+              id: 'pane-1',
+              workspaceId: 'workspace-1',
+              shellType: 'powershell',
+              title: 'PowerShell',
+              status: 'idle',
+              createdAt: '2026-04-23T00:00:00.000Z',
+            },
+          },
+          activePaneId: 'pane-1',
+          sidebarSnapshot: {
+            rootPath: 'C:/repo-1',
+            gitDirty: false,
+            activePorts: [],
+            sessionSummaries: [],
+          },
+          createdAt: '2026-04-23T00:00:00.000Z',
+          updatedAt: '2026-04-23T00:00:00.000Z',
+        },
+        {
+          id: 'workspace-2',
+          name: 'Workspace 2',
+          rootPath: 'C:/repo-2',
+          layoutTree: { kind: 'pane', paneId: 'pane-2' },
+          panes: {
+            'pane-2': {
+              id: 'pane-2',
+              workspaceId: 'workspace-2',
+              shellType: 'cmd',
+              title: 'CMD',
+              status: 'idle',
+              createdAt: '2026-04-23T00:00:00.000Z',
+            },
+          },
+          activePaneId: 'pane-2',
+          sidebarSnapshot: {
+            rootPath: 'C:/repo-2',
+            gitDirty: false,
+            activePorts: [],
+            sessionSummaries: [],
+          },
+          createdAt: '2026-04-23T00:00:00.000Z',
+          updatedAt: '2026-04-23T00:00:00.000Z',
+        },
+      ],
+    };
+
+    const stop = await startControlStateBridge(store, {
+      loadPersistedState: async () => initialState,
+      syncControlState,
+      subscribeToControlStateUpdates: async () => () => undefined,
+    });
+
+    syncControlState.mockClear();
+    store.getState().setPaneStatus('workspace-1', 'pane-1', 'running', 'first local edit');
+    await vi.waitFor(() => {
+      expect(syncControlState).toHaveBeenCalledTimes(1);
+    });
+
+    store.getState().setPaneStatus('workspace-1', 'pane-1', 'needs_input', 'second local edit');
+    resolveFirstSync?.({
+      applied: true,
+      state: {
+        revision: 6,
+        controlApi: {
+          status: 'available',
+          address: '127.0.0.1:41731',
+        },
+        activeWorkspaceId: 'workspace-2',
+        nextWorkspaceNumber: 3,
+        workspaces: [
+          {
+            id: 'workspace-1',
+            name: 'Workspace 1',
+            rootPath: 'C:/repo-1',
+            layoutTree: { kind: 'pane', paneId: 'pane-1' },
+            panes: {
+              'pane-1': {
+                id: 'pane-1',
+                workspaceId: 'workspace-1',
+                shellType: 'powershell',
+                title: 'PowerShell',
+                status: 'running',
+                statusReason: 'first local edit',
+                createdAt: '2026-04-23T00:00:00.000Z',
+              },
+            },
+            activePaneId: 'pane-1',
+            sidebarSnapshot: {
+              rootPath: 'C:/repo-1',
+              gitDirty: false,
+              activePorts: [],
+              sessionSummaries: [
+                {
+                  paneId: 'pane-1',
+                  shellType: 'powershell',
+                  status: 'running',
+                  reason: 'first local edit',
+                },
+              ],
+            },
+            createdAt: '2026-04-23T00:00:00.000Z',
+            updatedAt: '2026-04-23T00:00:02.000Z',
+          },
+          {
+            id: 'workspace-2',
+            name: 'Workspace 2',
+            rootPath: 'C:/repo-2',
+            layoutTree: { kind: 'pane', paneId: 'pane-2' },
+            panes: {
+              'pane-2': {
+                id: 'pane-2',
+                workspaceId: 'workspace-2',
+                shellType: 'cmd',
+                title: 'CMD',
+                status: 'running',
+                createdAt: '2026-04-23T00:00:00.000Z',
+              },
+            },
+            activePaneId: 'pane-2',
+            sidebarSnapshot: {
+              rootPath: 'C:/repo-2',
+              gitDirty: true,
+              activePorts: [3000],
+              sessionSummaries: [],
+            },
+            createdAt: '2026-04-23T00:00:00.000Z',
+            updatedAt: '2026-04-23T00:00:02.000Z',
+          },
+        ],
+      },
+    });
+
+    await vi.waitFor(() => {
+      expect(syncControlState).toHaveBeenCalledTimes(2);
+    });
+
+    expect(syncControlState).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        revision: 6,
+        activeWorkspaceId: 'workspace-2',
+        workspaces: [
+          expect.objectContaining({
+            id: 'workspace-1',
+            panes: expect.objectContaining({
+              'pane-1': expect.objectContaining({
+                status: 'needs_input',
+                statusReason: 'second local edit',
+              }),
+            }),
+            sidebarSnapshot: expect.objectContaining({
+              sessionSummaries: [
+                expect.objectContaining({
+                  status: 'running',
+                }),
+              ],
+            }),
+          }),
+          expect.objectContaining({
+            id: 'workspace-2',
+            sidebarSnapshot: expect.objectContaining({
+              activePorts: [3000],
+            }),
+          }),
+        ],
+      }),
+    );
+
+    stop();
+  });
 });

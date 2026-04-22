@@ -329,14 +329,141 @@ interface ControlStateSyncResult {
   state: ControlStateSyncPayload;
 }
 
-function withControlStateMeta(
-  payload: ControlStateSyncPayload,
+const stableStringify = (value: unknown): string => JSON.stringify(value);
+const sameValue = (left: unknown, right: unknown) => stableStringify(left) === stableStringify(right);
+
+function rebasePaneRecord(basePane: WorkspaceState['panes'][string], localPane: WorkspaceState['panes'][string], authoritativePane?: WorkspaceState['panes'][string]) {
+  const pane = authoritativePane ?? basePane ?? localPane;
+
+  return {
+    ...pane,
+    shellType: !basePane || !sameValue(basePane.shellType, localPane.shellType) ? localPane.shellType : pane.shellType,
+    title: !basePane || !sameValue(basePane.title, localPane.title) ? localPane.title : pane.title,
+    status: !basePane || !sameValue(basePane.status, localPane.status) ? localPane.status : pane.status,
+    statusReason:
+      !basePane || !sameValue(basePane.statusReason, localPane.statusReason)
+        ? localPane.statusReason
+        : pane.statusReason,
+    sessionId:
+      !basePane || !sameValue(basePane.sessionId, localPane.sessionId) ? localPane.sessionId : pane.sessionId,
+    cwd: !basePane || !sameValue(basePane.cwd, localPane.cwd) ? localPane.cwd : pane.cwd,
+  };
+}
+
+function rebaseWorkspace(
+  baseWorkspace: WorkspaceState | undefined,
+  localWorkspace: WorkspaceState,
+  authoritativeWorkspace?: WorkspaceState,
+): WorkspaceState {
+  if (!baseWorkspace) {
+    return localWorkspace;
+  }
+
+  const panes = new Map<string, WorkspaceState['panes'][string]>();
+  const localPaneIds = Object.keys(localWorkspace.panes);
+  const authoritativePaneIds = authoritativeWorkspace ? Object.keys(authoritativeWorkspace.panes) : [];
+  const paneOrder = [
+    ...authoritativePaneIds,
+    ...localPaneIds.filter((paneId) => !authoritativePaneIds.includes(paneId)),
+  ];
+
+  for (const paneId of paneOrder) {
+    const localPane = localWorkspace.panes[paneId];
+    const basePane = baseWorkspace.panes[paneId];
+    const authoritativePane = authoritativeWorkspace?.panes[paneId];
+
+    if (!localPane) {
+      if (!basePane && authoritativePane) {
+        panes.set(paneId, authoritativePane);
+      }
+      continue;
+    }
+
+    panes.set(paneId, rebasePaneRecord(basePane, localPane, authoritativePane));
+  }
+
+  for (const paneId of localPaneIds) {
+    if (!panes.has(paneId)) {
+      panes.set(paneId, localWorkspace.panes[paneId]);
+    }
+  }
+
+  return {
+    ...(authoritativeWorkspace ?? baseWorkspace),
+    id: localWorkspace.id,
+    name: !sameValue(baseWorkspace.name, localWorkspace.name) ? localWorkspace.name : authoritativeWorkspace?.name ?? baseWorkspace.name,
+    rootPath:
+      !sameValue(baseWorkspace.rootPath, localWorkspace.rootPath)
+        ? localWorkspace.rootPath
+        : authoritativeWorkspace?.rootPath ?? baseWorkspace.rootPath,
+    layoutTree:
+      !sameValue(baseWorkspace.layoutTree, localWorkspace.layoutTree)
+        ? localWorkspace.layoutTree
+        : authoritativeWorkspace?.layoutTree ?? baseWorkspace.layoutTree,
+    panes: Object.fromEntries(panes),
+    activePaneId:
+      !sameValue(baseWorkspace.activePaneId, localWorkspace.activePaneId)
+        ? localWorkspace.activePaneId
+        : authoritativeWorkspace?.activePaneId ?? baseWorkspace.activePaneId,
+    sidebarSnapshot:
+      !sameValue(baseWorkspace.sidebarSnapshot, localWorkspace.sidebarSnapshot)
+        ? localWorkspace.sidebarSnapshot
+        : authoritativeWorkspace?.sidebarSnapshot ?? baseWorkspace.sidebarSnapshot,
+    createdAt: authoritativeWorkspace?.createdAt ?? baseWorkspace.createdAt,
+    updatedAt:
+      !sameValue(baseWorkspace.updatedAt, localWorkspace.updatedAt)
+        ? localWorkspace.updatedAt
+        : authoritativeWorkspace?.updatedAt ?? baseWorkspace.updatedAt,
+  };
+}
+
+function rebaseControlState(
+  base: ControlStateSyncPayload,
+  local: ControlStateSyncPayload,
   authoritative: ControlStateSyncPayload,
 ): ControlStateSyncPayload {
+  const baseWorkspaces = new Map(base.workspaces.map((workspace) => [workspace.id, workspace]));
+  const localWorkspaces = new Map(local.workspaces.map((workspace) => [workspace.id, workspace]));
+  const authoritativeWorkspaces = new Map(authoritative.workspaces.map((workspace) => [workspace.id, workspace]));
+  const workspaceOrder = [
+    ...authoritative.workspaces.map((workspace) => workspace.id),
+    ...local.workspaces.map((workspace) => workspace.id).filter((workspaceId) => !authoritativeWorkspaces.has(workspaceId)),
+  ];
+  const workspaces: WorkspaceState[] = [];
+
+  for (const workspaceId of workspaceOrder) {
+    const localWorkspace = localWorkspaces.get(workspaceId);
+    const baseWorkspace = baseWorkspaces.get(workspaceId);
+    const authoritativeWorkspace = authoritativeWorkspaces.get(workspaceId);
+
+    if (!localWorkspace) {
+      if (!baseWorkspace && authoritativeWorkspace) {
+        workspaces.push(authoritativeWorkspace);
+      }
+      continue;
+    }
+
+    workspaces.push(rebaseWorkspace(baseWorkspace, localWorkspace, authoritativeWorkspace));
+  }
+
+  for (const workspace of local.workspaces) {
+    if (!workspaceOrder.includes(workspace.id)) {
+      workspaces.push(workspace);
+    }
+  }
+
   return {
-    ...payload,
     revision: authoritative.revision,
     controlApi: authoritative.controlApi,
+    workspaces,
+    activeWorkspaceId:
+      !sameValue(base.activeWorkspaceId, local.activeWorkspaceId)
+        ? local.activeWorkspaceId
+        : authoritative.activeWorkspaceId,
+    nextWorkspaceNumber:
+      !sameValue(base.nextWorkspaceNumber, local.nextWorkspaceNumber)
+        ? local.nextWorkspaceNumber
+        : authoritative.nextWorkspaceNumber,
   };
 }
 
@@ -351,7 +478,10 @@ export async function startControlStateBridge(
   let latestLocalMutation = 0;
   let pendingLocalMutation = 0;
   let pendingLocalPayload: ControlStateSyncPayload | null = null;
+  let pendingLocalBasePayload: ControlStateSyncPayload | null = null;
+  let authoritativePayload: ControlStateSyncPayload | null = null;
   const applyRemotePayload = (payload: ControlStateSyncPayload) => {
+    authoritativePayload = payload;
     applyingRemoteUpdate = true;
     store.getState().hydrateControlState(payload);
     applyingRemoteUpdate = false;
@@ -390,22 +520,31 @@ export async function startControlStateBridge(
       if (result.applied) {
         if (pendingLocalMutation === inFlightMutation) {
           pendingLocalPayload = null;
+          pendingLocalBasePayload = null;
           applyRemotePayload(result.state);
         } else if (pendingLocalPayload) {
-          pendingLocalPayload = withControlStateMeta(pendingLocalPayload, result.state);
+          const rebasedPayload = rebaseControlState(payload, pendingLocalPayload, result.state);
+          authoritativePayload = result.state;
+          pendingLocalBasePayload = result.state;
+          pendingLocalPayload = rebasedPayload;
           applyingRemoteUpdate = true;
-          store.getState().reconcileControlStateMeta(result.state);
+          store.getState().hydrateControlState(rebasedPayload);
           applyingRemoteUpdate = false;
           syncQueued = true;
         }
       } else {
         if (pendingLocalMutation === inFlightMutation) {
           pendingLocalPayload = null;
+          pendingLocalBasePayload = null;
           applyRemotePayload(result.state);
         } else {
-          pendingLocalPayload = withControlStateMeta(pendingLocalPayload ?? payload, result.state);
+          const basePayload = pendingLocalBasePayload ?? payload;
+          const rebasedPayload = rebaseControlState(basePayload, pendingLocalPayload ?? payload, result.state);
+          authoritativePayload = result.state;
+          pendingLocalBasePayload = result.state;
+          pendingLocalPayload = rebasedPayload;
           applyingRemoteUpdate = true;
-          store.getState().reconcileControlStateMeta(result.state);
+          store.getState().hydrateControlState(rebasedPayload);
           applyingRemoteUpdate = false;
           syncQueued = true;
         }
@@ -425,6 +564,9 @@ export async function startControlStateBridge(
 
     latestLocalMutation += 1;
     pendingLocalMutation = latestLocalMutation;
+    if (!pendingLocalPayload) {
+      pendingLocalBasePayload = authoritativePayload ?? getControlStateSyncPayload(store.getState());
+    }
     pendingLocalPayload = getControlStateSyncPayload(store.getState());
     syncQueued = true;
     void flushSync();

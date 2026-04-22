@@ -96,4 +96,57 @@ describe('App workspace creation', () => {
     expect(screen.getByText('Restoring workspace state...')).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Create Workspace' })).not.toBeInTheDocument();
   });
+
+  it('keeps keyboard shortcuts inert until control-state bootstrap completes', async () => {
+    isTauriMock.mockReturnValue(false);
+    loadPersistedStateMock.mockImplementation(() => new Promise(() => undefined));
+    useAppStore.setState((state) => ({
+      ...state,
+      workspaces: [
+        {
+          id: 'workspace-1',
+          name: 'Workspace 1',
+          rootPath: 'C:/repo',
+          layoutTree: { kind: 'pane', paneId: 'pane-1' },
+          panes: {
+            'pane-1': {
+              id: 'pane-1',
+              workspaceId: 'workspace-1',
+              shellType: 'powershell',
+              title: 'PowerShell',
+              status: 'idle',
+              createdAt: '2026-04-23T00:00:00.000Z',
+            },
+          },
+          activePaneId: 'pane-1',
+          sidebarSnapshot: {
+            rootPath: 'C:/repo',
+            gitDirty: false,
+            activePorts: [],
+            sessionSummaries: [],
+          },
+          createdAt: '2026-04-23T00:00:00.000Z',
+          updatedAt: '2026-04-23T00:00:00.000Z',
+        },
+      ],
+      activeWorkspaceId: 'workspace-1',
+      nextWorkspaceNumber: 2,
+    }));
+
+    render(<App />);
+
+    window.dispatchEvent(
+      new KeyboardEvent('keydown', {
+        key: '|',
+        ctrlKey: true,
+        shiftKey: true,
+      }),
+    );
+
+    expect(useAppStore.getState().workspaces[0].layoutTree).toEqual({
+      kind: 'pane',
+      paneId: 'pane-1',
+    });
+    expect(Object.keys(useAppStore.getState().workspaces[0].panes)).toEqual(['pane-1']);
+  });
 });

@@ -60,38 +60,41 @@ function App() {
     };
   }, []);
 
-  useKeyboardShortcuts({
-    'Ctrl+Shift+_': () => {
-      if (activeWorkspace) {
-        splitPane(activeWorkspace.id, activeWorkspace.activePaneId, 'vertical');
-      }
+  useKeyboardShortcuts(
+    {
+      'Ctrl+Shift+_': () => {
+        if (activeWorkspace) {
+          splitPane(activeWorkspace.id, activeWorkspace.activePaneId, 'vertical');
+        }
+      },
+      'Ctrl+Shift+|': () => {
+        if (activeWorkspace) {
+          splitPane(activeWorkspace.id, activeWorkspace.activePaneId, 'horizontal');
+        }
+      },
+      'Ctrl+w': () => {
+        if (activeWorkspace && Object.keys(activeWorkspace.panes).length > 1) {
+          closePane(activeWorkspace.id, activeWorkspace.activePaneId);
+        }
+      },
+      'Ctrl+]': () => {
+        if (activeWorkspace) {
+          focusNextPane(activeWorkspace.id);
+        }
+      },
+      'Ctrl+Tab': () => {
+        if (workspaces.length > 1) {
+          focusNextWorkspace();
+        }
+      },
+      'Ctrl+Shift+Tab': () => {
+        if (workspaces.length > 1) {
+          focusPreviousWorkspace();
+        }
+      },
     },
-    'Ctrl+Shift+|': () => {
-      if (activeWorkspace) {
-        splitPane(activeWorkspace.id, activeWorkspace.activePaneId, 'horizontal');
-      }
-    },
-    'Ctrl+w': () => {
-      if (activeWorkspace && Object.keys(activeWorkspace.panes).length > 1) {
-        closePane(activeWorkspace.id, activeWorkspace.activePaneId);
-      }
-    },
-    'Ctrl+]': () => {
-      if (activeWorkspace) {
-        focusNextPane(activeWorkspace.id);
-      }
-    },
-    'Ctrl+Tab': () => {
-      if (workspaces.length > 1) {
-        focusNextWorkspace();
-      }
-    },
-    'Ctrl+Shift+Tab': () => {
-      if (workspaces.length > 1) {
-        focusPreviousWorkspace();
-      }
-    },
-  });
+    controlBridgeReady,
+  );
 
   if (!controlBridgeReady) {
     return (
