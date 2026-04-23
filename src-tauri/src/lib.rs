@@ -13,6 +13,14 @@ use control_api::LocalControlState;
 use session::SessionManager;
 use tauri::Manager;
 
+async fn serve_local_control_api(
+    std_listener: std::net::TcpListener,
+    router: axum::Router,
+) -> std::io::Result<()> {
+    let listener = tokio::net::TcpListener::from_std(std_listener)?;
+    axum::serve(listener, router).await
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let control_state = LocalControlState::default();
@@ -41,12 +49,11 @@ pub fn run() {
                     })?
                 {
                     std_listener.set_nonblocking(true)?;
-                    let listener = tokio::net::TcpListener::from_std(std_listener)?;
                     let router = control_api::router(app.handle().clone(), control_state.clone());
                     let app_handle = app.handle().clone();
                     let control_state = control_state.clone();
                     tauri::async_runtime::spawn(async move {
-                        if let Err(error) = axum::serve(listener, router).await {
+                        if let Err(error) = serve_local_control_api(std_listener, router).await {
                             let message = format!("local control API stopped: {error}");
                             eprintln!("{message}");
                             if let Err(status_error) = control_state
@@ -100,6 +107,8 @@ pub fn run() {
 
 #[cfg(test)]
 mod tests {
+    use axum::Router;
+
     use crate::models::PersistedAppState;
     use crate::persistence::{load_state_or_default_from_path, save_state_to_path};
 
@@ -125,5 +134,16 @@ mod tests {
         let restored = load_state_or_default_from_path(&path).unwrap();
 
         assert_eq!(restored, PersistedAppState::default());
+    }
+
+    #[test]
+    fn creates_local_control_api_future_without_tokio_runtime() {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        listener.set_nonblocking(true).unwrap();
+
+        let result =
+            std::panic::catch_unwind(|| super::serve_local_control_api(listener, Router::new()));
+
+        assert!(result.is_ok());
     }
 }
