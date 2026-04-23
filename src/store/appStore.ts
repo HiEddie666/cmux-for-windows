@@ -65,14 +65,6 @@ const now = () => new Date().toISOString();
 
 const createId = (prefix: string) => `${prefix}-${crypto.randomUUID()}`;
 
-const getPersistedFrontendState = (
-  state: Pick<AppStoreState, 'workspaces' | 'activeWorkspaceId' | 'nextWorkspaceNumber'>,
-): PersistedFrontendState => ({
-  workspaces: state.workspaces,
-  activeWorkspaceId: state.activeWorkspaceId,
-  nextWorkspaceNumber: state.nextWorkspaceNumber,
-});
-
 const createAppStoreState =
   (options?: AppStoreBootstrapOptions): StateCreator<AppStoreState> =>
   (set, get) => ({
@@ -345,7 +337,6 @@ interface ControlStateBridge {
   subscribeToControlStateUpdates: (
     handler: (payload: ControlStateSyncPayload) => void,
   ) => Promise<() => void>;
-  savePersistedState?: (state: PersistedFrontendState) => Promise<void>;
   subscribeToSidebarSnapshotUpdates?: (
     handler: (payload: SidebarSnapshotEvent) => void,
   ) => Promise<() => void>;
@@ -360,7 +351,6 @@ interface ControlStateSyncResult {
 }
 
 const noopUnlisten = () => undefined;
-const noopPersistedStateSave = async () => undefined;
 const noopEventSubscription = async () => noopUnlisten;
 const resolveOptionalBridgeMethod = <T>(key: string, fallback: T): T => {
   try {
@@ -521,9 +511,6 @@ export async function startControlStateBridge(
     syncControlState: bridge.syncControlState ?? tauriBridge.syncControlState,
     subscribeToControlStateUpdates:
       bridge.subscribeToControlStateUpdates ?? tauriBridge.subscribeToControlStateUpdates,
-    savePersistedState:
-      bridge.savePersistedState ??
-      resolveOptionalBridgeMethod('savePersistedState', noopPersistedStateSave),
     subscribeToSidebarSnapshotUpdates:
       bridge.subscribeToSidebarSnapshotUpdates ??
       resolveOptionalBridgeMethod('subscribeToSidebarSnapshotUpdates', noopEventSubscription) ??
@@ -601,7 +588,6 @@ export async function startControlStateBridge(
           pendingLocalPayload = null;
           pendingLocalBasePayload = null;
           applyRemotePayload(result.state);
-          await resolvedBridge.savePersistedState(getPersistedFrontendState(result.state));
         } else if (pendingLocalPayload) {
           const rebasedPayload = rebaseControlState(payload, pendingLocalPayload, result.state);
           authoritativePayload = result.state;

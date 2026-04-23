@@ -251,19 +251,32 @@ impl LocalControlState {
         Ok(state)
     }
 
-    pub fn store_state(
-        &self,
-        state: PersistedAppState,
-    ) -> Result<PersistedAppState, ControlApiError> {
-        let mut guard = self.write_state()?;
-        guard.persisted = state.clone();
-        guard.revision += 1;
-        Ok(state)
-    }
-
+    #[cfg(test)]
     pub fn sync_live_state(
         &self,
         payload: ControlStateSyncPayload,
+    ) -> Result<ControlStateSyncResult, ControlApiError> {
+        self.sync_live_state_with(payload, |_| Ok(()))
+    }
+
+    pub fn sync_live_state_with_persistence<R: tauri::Runtime>(
+        &self,
+        app: &AppHandle<R>,
+        payload: ControlStateSyncPayload,
+    ) -> Result<ControlStateSyncResult, ControlApiError> {
+        self.sync_live_state_with(payload, |persisted| {
+            persistence::save_state(app, persisted).map_err(|error| {
+                ControlApiError::Internal(format!(
+                    "failed to persist control-state update: {error}"
+                ))
+            })
+        })
+    }
+
+    fn sync_live_state_with(
+        &self,
+        payload: ControlStateSyncPayload,
+        persist: impl FnOnce(&PersistedAppState) -> Result<(), ControlApiError>,
     ) -> Result<ControlStateSyncResult, ControlApiError> {
         let mut guard = self.write_state()?;
         if payload.revision != guard.revision {
@@ -281,6 +294,7 @@ impl LocalControlState {
             sidebar,
         };
         observers::refresh_sidebar_snapshots(&mut persisted);
+        persist(&persisted)?;
         guard.persisted = persisted;
         guard.revision += 1;
 
@@ -656,6 +670,55 @@ mod tests {
         assert_eq!(
             state.current_state().unwrap().workspaces[0].panes["pane-1"].status,
             PaneStatus::NeedsInput
+        );
+    }
+
+    #[test]
+    fn does_not_accept_frontend_sync_when_persistence_fails() {
+        let state = LocalControlState::default();
+        state.replace_state(sample_app_state()).unwrap();
+        let before = state.sync_live_payload().unwrap();
+
+        let result = state.sync_live_state_with(
+            ControlStateSyncPayload {
+                revision: before.revision,
+                control_api: before.control_api.clone(),
+                workspaces: vec![PersistedWorkspace {
+                    panes: {
+                        let mut panes = BTreeMap::new();
+                        panes.insert(
+                            "pane-1".to_string(),
+                            PersistedPaneRecord {
+                                id: "pane-1".to_string(),
+                                workspace_id: "workspace-1".to_string(),
+                                shell_type: ShellType::Powershell,
+                                title: "Pane 1".to_string(),
+                                status: PaneStatus::Running,
+                                status_reason: Some("frontend edit".to_string()),
+                                session_id: Some("session-1".to_string()),
+                                cwd: Some(".".to_string()),
+                                created_at: "2026-04-20T00:00:00.000Z".to_string(),
+                            },
+                        );
+                        panes
+                    },
+                    sidebar_snapshot: PersistedSidebarSnapshot::default(),
+                    updated_at: "2026-04-20T00:00:01.000Z".to_string(),
+                    ..sample_app_state().workspaces[0].clone()
+                }],
+                active_workspace_id: Some("workspace-1".to_string()),
+                next_workspace_number: 2,
+            },
+            |_| Err(super::ControlApiError::Internal("disk full".to_string())),
+        );
+
+        assert!(result.is_err());
+
+        let after = state.sync_live_payload().unwrap();
+        assert_eq!(after.revision, before.revision);
+        assert_eq!(
+            state.current_state().unwrap().workspaces[0].panes["pane-1"].status,
+            PaneStatus::Idle
         );
     }
 

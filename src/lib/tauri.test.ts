@@ -18,7 +18,10 @@ vi.mock('@tauri-apps/api/event', () => ({
 import {
   createTerminalBridge,
   loadPersistedState,
+  savePersistedState,
+  subscribeToAttentionUpdates,
   subscribeToControlStateUpdates,
+  subscribeToSidebarSnapshotUpdates,
   syncControlState,
 } from './tauri';
 
@@ -216,6 +219,28 @@ describe('createTerminalBridge', () => {
     });
   });
 
+  it('saves persisted workspace state through the dedicated backend command', async () => {
+    isTauriMock.mockReturnValue(true);
+    const invoke = vi.fn().mockResolvedValue(undefined);
+
+    await savePersistedState(
+      {
+        activeWorkspaceId: 'workspace-1',
+        nextWorkspaceNumber: 2,
+        workspaces: [],
+      },
+      invoke as never,
+    );
+
+    expect(invoke).toHaveBeenCalledWith('save_persisted_state', {
+      state: {
+        activeWorkspaceId: 'workspace-1',
+        nextWorkspaceNumber: 2,
+        workspaces: [],
+      },
+    });
+  });
+
   it('subscribes to backend control-state update events', async () => {
     isTauriMock.mockReturnValue(true);
     const listen = vi.fn().mockResolvedValue(vi.fn());
@@ -223,5 +248,23 @@ describe('createTerminalBridge', () => {
     await subscribeToControlStateUpdates(vi.fn(), listen as never);
 
     expect(listen).toHaveBeenCalledWith('control-state-updated', expect.any(Function));
+  });
+
+  it('subscribes to backend sidebar snapshot update events', async () => {
+    isTauriMock.mockReturnValue(true);
+    const listen = vi.fn().mockResolvedValue(vi.fn());
+
+    await subscribeToSidebarSnapshotUpdates(vi.fn(), listen as never);
+
+    expect(listen).toHaveBeenCalledWith('workspace-sidebar-snapshot', expect.any(Function));
+  });
+
+  it('subscribes to backend attention update events', async () => {
+    isTauriMock.mockReturnValue(true);
+    const listen = vi.fn().mockResolvedValue(vi.fn());
+
+    await subscribeToAttentionUpdates(vi.fn(), listen as never);
+
+    expect(listen).toHaveBeenCalledWith('pane-status-updated', expect.any(Function));
   });
 });

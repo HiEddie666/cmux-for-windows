@@ -1,10 +1,7 @@
 use tauri::{AppHandle, State};
 
 use crate::{
-    control_api::{
-        emit_control_state_update_for, ControlStateSyncPayload, ControlStateSyncResult,
-        LocalControlState,
-    },
+    control_api::{ControlStateSyncPayload, ControlStateSyncResult, LocalControlState},
     models::{PersistedAppState, ShellType},
     observers, persistence,
     session::{SessionManager, SpawnedPaneSession},
@@ -54,25 +51,18 @@ pub fn load_persisted_state(
 }
 
 #[tauri::command]
-pub fn save_persisted_state(
-    app: AppHandle,
-    control_state: State<'_, LocalControlState>,
-    mut state: PersistedAppState,
-) -> Result<(), String> {
+pub fn save_persisted_state(app: AppHandle, mut state: PersistedAppState) -> Result<(), String> {
     observers::refresh_sidebar_snapshots(&mut state);
-    persistence::save_state(&app, &state).map_err(|error| error.to_string())?;
-    control_state
-        .store_state(state)
-        .map_err(|error| error.to_string())?;
-    emit_control_state_update_for(&app, &control_state).map_err(|error| error.to_string())
+    persistence::save_state(&app, &state).map_err(|error| error.to_string())
 }
 
 #[tauri::command]
 pub fn sync_control_state(
+    app: AppHandle,
     control_state: State<'_, LocalControlState>,
     payload: ControlStateSyncPayload,
 ) -> Result<ControlStateSyncResult, String> {
     control_state
-        .sync_live_state(payload)
+        .sync_live_state_with_persistence(&app, payload)
         .map_err(|error| error.to_string())
 }

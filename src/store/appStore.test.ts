@@ -143,6 +143,27 @@ describe('appStore', () => {
     stop();
   });
 
+  it('cleans up control, sidebar, and attention listeners when the bridge stops', async () => {
+    const store = createAppStore();
+    const stopControlUpdates = vi.fn();
+    const stopSidebarSnapshots = vi.fn();
+    const stopAttentionUpdates = vi.fn();
+
+    const stop = await startControlStateBridge(store, {
+      loadPersistedState: async () => null,
+      syncControlState: vi.fn(),
+      subscribeToControlStateUpdates: vi.fn().mockResolvedValue(stopControlUpdates),
+      subscribeToSidebarSnapshotUpdates: vi.fn().mockResolvedValue(stopSidebarSnapshots),
+      subscribeToAttentionUpdates: vi.fn().mockResolvedValue(stopAttentionUpdates),
+    });
+
+    stop();
+
+    expect(stopControlUpdates).toHaveBeenCalledTimes(1);
+    expect(stopSidebarSnapshots).toHaveBeenCalledTimes(1);
+    expect(stopAttentionUpdates).toHaveBeenCalledTimes(1);
+  });
+
   it('reloads control state after subscribing so bootstrap-gap mutations are preserved', async () => {
     const store = createAppStore();
     const syncControlState = vi.fn();
@@ -1220,6 +1241,286 @@ describe('appStore', () => {
         ],
       }),
     );
+
+    stop();
+  });
+
+  it('does not let a save-triggered self-echo overwrite a newer local edit after an accepted sync', async () => {
+    const store = createAppStore();
+    let remoteUpdateHandler: ((payload: ControlStateSyncPayload) => void) | undefined;
+    let resolveSavePersistedState: (() => void) | undefined;
+    let emittedSaveEcho = false;
+    const savePersistedState = vi.fn().mockImplementation(
+      () =>
+        new Promise<void>((resolve) => {
+          resolveSavePersistedState = resolve;
+        }),
+    );
+    const syncControlState = vi.fn().mockImplementation(async (payload: ControlStateSyncPayload) => {
+      const pane = payload.workspaces[0].panes['pane-1'];
+
+      if (pane.status === 'running') {
+        return {
+          applied: true,
+          state: {
+            revision: 2,
+            controlApi: {
+              status: 'available',
+              address: '127.0.0.1:41731',
+            },
+            activeWorkspaceId: 'workspace-1',
+            nextWorkspaceNumber: 2,
+            workspaces: [
+              {
+                id: 'workspace-1',
+                name: 'Workspace 1',
+                rootPath: 'C:/repo',
+                layoutTree: { kind: 'pane', paneId: 'pane-1' },
+                panes: {
+                  'pane-1': {
+                    id: 'pane-1',
+                    workspaceId: 'workspace-1',
+                    shellType: 'powershell',
+                    title: 'PowerShell',
+                    status: 'running',
+                    statusReason: 'first local edit',
+                    createdAt: '2026-04-23T00:00:00.000Z',
+                  },
+                },
+                activePaneId: 'pane-1',
+                sidebarSnapshot: {
+                  rootPath: 'C:/repo',
+                  gitDirty: false,
+                  activePorts: [41731],
+                  sessionSummaries: [
+                    {
+                      paneId: 'pane-1',
+                      shellType: 'powershell',
+                      status: 'running',
+                      reason: 'first local edit',
+                    },
+                  ],
+                },
+                createdAt: '2026-04-23T00:00:00.000Z',
+                updatedAt: '2026-04-23T00:00:01.000Z',
+              },
+            ],
+          },
+        };
+      }
+
+      if (pane.status === 'needs_input' && emittedSaveEcho) {
+        return {
+          applied: false,
+          state: {
+            revision: 3,
+            controlApi: {
+              status: 'available',
+              address: '127.0.0.1:41731',
+            },
+            activeWorkspaceId: 'workspace-1',
+            nextWorkspaceNumber: 2,
+            workspaces: [
+              {
+                id: 'workspace-1',
+                name: 'Workspace 1',
+                rootPath: 'C:/repo',
+                layoutTree: { kind: 'pane', paneId: 'pane-1' },
+                panes: {
+                  'pane-1': {
+                    id: 'pane-1',
+                    workspaceId: 'workspace-1',
+                    shellType: 'powershell',
+                    title: 'PowerShell',
+                    status: 'running',
+                    statusReason: 'first local edit',
+                    createdAt: '2026-04-23T00:00:00.000Z',
+                  },
+                },
+                activePaneId: 'pane-1',
+                sidebarSnapshot: {
+                  rootPath: 'C:/repo',
+                  gitDirty: false,
+                  activePorts: [41731],
+                  sessionSummaries: [
+                    {
+                      paneId: 'pane-1',
+                      shellType: 'powershell',
+                      status: 'running',
+                      reason: 'first local edit',
+                    },
+                  ],
+                },
+                createdAt: '2026-04-23T00:00:00.000Z',
+                updatedAt: '2026-04-23T00:00:02.000Z',
+              },
+            ],
+          },
+        };
+      }
+
+      return {
+        applied: true,
+        state: {
+          revision: 3,
+          controlApi: {
+            status: 'available',
+            address: '127.0.0.1:41731',
+          },
+          activeWorkspaceId: 'workspace-1',
+          nextWorkspaceNumber: 2,
+          workspaces: [
+            {
+              id: 'workspace-1',
+              name: 'Workspace 1',
+              rootPath: 'C:/repo',
+              layoutTree: { kind: 'pane', paneId: 'pane-1' },
+              panes: {
+                'pane-1': {
+                  id: 'pane-1',
+                  workspaceId: 'workspace-1',
+                  shellType: 'powershell',
+                  title: 'PowerShell',
+                  status: 'needs_input',
+                  statusReason: 'second local edit',
+                  createdAt: '2026-04-23T00:00:00.000Z',
+                },
+              },
+              activePaneId: 'pane-1',
+              sidebarSnapshot: {
+                rootPath: 'C:/repo',
+                gitDirty: false,
+                activePorts: [41731],
+                sessionSummaries: [
+                  {
+                    paneId: 'pane-1',
+                    shellType: 'powershell',
+                    status: 'needs_input',
+                    reason: 'second local edit',
+                  },
+                ],
+              },
+              createdAt: '2026-04-23T00:00:00.000Z',
+              updatedAt: '2026-04-23T00:00:03.000Z',
+            },
+          ],
+        },
+      };
+    });
+
+    const bridge = {
+      loadPersistedState: async () => ({
+        revision: 1,
+        controlApi: {
+          status: 'available',
+          address: '127.0.0.1:41731',
+        },
+        activeWorkspaceId: 'workspace-1',
+        nextWorkspaceNumber: 2,
+        workspaces: [
+          {
+            id: 'workspace-1',
+            name: 'Workspace 1',
+            rootPath: 'C:/repo',
+            layoutTree: { kind: 'pane', paneId: 'pane-1' },
+            panes: {
+              'pane-1': {
+                id: 'pane-1',
+                workspaceId: 'workspace-1',
+                shellType: 'powershell',
+                title: 'PowerShell',
+                status: 'idle',
+                createdAt: '2026-04-23T00:00:00.000Z',
+              },
+            },
+            activePaneId: 'pane-1',
+            sidebarSnapshot: {
+              rootPath: 'C:/repo',
+              gitDirty: false,
+              activePorts: [],
+              sessionSummaries: [],
+            },
+            createdAt: '2026-04-23T00:00:00.000Z',
+            updatedAt: '2026-04-23T00:00:00.000Z',
+          },
+        ],
+      }),
+      syncControlState,
+      savePersistedState,
+      subscribeToControlStateUpdates: async (handler: (payload: ControlStateSyncPayload) => void) => {
+        remoteUpdateHandler = handler;
+        return () => undefined;
+      },
+    } as Parameters<typeof startControlStateBridge>[1] & {
+      savePersistedState: typeof savePersistedState;
+    };
+
+    const stop = await startControlStateBridge(store, bridge);
+
+    syncControlState.mockClear();
+    savePersistedState.mockClear();
+
+    store.getState().setPaneStatus('workspace-1', 'pane-1', 'running', 'first local edit');
+    await vi.waitFor(() => {
+      expect(syncControlState).toHaveBeenCalledTimes(1);
+    });
+
+    store.getState().setPaneStatus('workspace-1', 'pane-1', 'needs_input', 'second local edit');
+    emittedSaveEcho = true;
+    remoteUpdateHandler?.({
+      revision: 3,
+      controlApi: {
+        status: 'available',
+        address: '127.0.0.1:41731',
+      },
+      activeWorkspaceId: 'workspace-1',
+      nextWorkspaceNumber: 2,
+      workspaces: [
+        {
+          id: 'workspace-1',
+          name: 'Workspace 1',
+          rootPath: 'C:/repo',
+          layoutTree: { kind: 'pane', paneId: 'pane-1' },
+          panes: {
+            'pane-1': {
+              id: 'pane-1',
+              workspaceId: 'workspace-1',
+              shellType: 'powershell',
+              title: 'PowerShell',
+              status: 'running',
+              statusReason: 'first local edit',
+              createdAt: '2026-04-23T00:00:00.000Z',
+            },
+          },
+          activePaneId: 'pane-1',
+          sidebarSnapshot: {
+            rootPath: 'C:/repo',
+            gitDirty: false,
+            activePorts: [41731],
+            sessionSummaries: [
+              {
+                paneId: 'pane-1',
+                shellType: 'powershell',
+                status: 'running',
+                reason: 'first local edit',
+              },
+            ],
+          },
+          createdAt: '2026-04-23T00:00:00.000Z',
+          updatedAt: '2026-04-23T00:00:02.000Z',
+        },
+      ],
+    });
+    resolveSavePersistedState?.();
+
+    await vi.waitFor(() => {
+      expect(syncControlState).toHaveBeenCalledTimes(2);
+    });
+
+    expect(savePersistedState).not.toHaveBeenCalled();
+    expect(store.getState().controlStateRevision).toBe(3);
+    expect(store.getState().workspaces[0].panes['pane-1'].status).toBe('needs_input');
+    expect(store.getState().workspaces[0].panes['pane-1'].statusReason).toBe('second local edit');
 
     stop();
   });
